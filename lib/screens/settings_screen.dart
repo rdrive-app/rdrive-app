@@ -43,7 +43,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final confirmed = await showConfirmDialog(
       context,
       title: '清理预览缓存',
-      message: '离线保存的文件不会受影响；清理后再次浏览时会重新下载缩略图。',
+      message: '仅清理缩略图缓存，离线文件不受影响。',
       confirmLabel: '清理',
     );
     if (confirmed != true) return;
@@ -254,8 +254,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 icon: PhosphorIconsRegular.link,
                                 title: '网络与服务器',
                                 subtitle: (network.profile?.autoSwitch ?? true)
-                                    ? '连接受信任 Wi-Fi 时自动切换内网 / 外网地址'
-                                    : '自动切换已关闭，始终使用外网地址',
+                                    ? '自动切换已开启'
+                                    : '自动切换已关闭',
                                 value: network.route == EndpointRoute.private
                                     ? '内网'
                                     : '外网',
@@ -269,7 +269,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     ? '正在处理 ${backup.done} / ${backup.total}'
                                     : backup.jobSummary.failed > 0
                                     ? '${backup.jobSummary.failed} 项失败或待处理'
-                                    : '查看后台任务、失败分组与远端对账',
+                                    : null,
                                 value: '管理',
                                 onTap: _openSyncCenter,
                               ),
@@ -288,8 +288,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 subtitle: backup.running
                                     ? '正在备份 ${backup.done} / ${backup.total}'
                                     : backup.jobSummary.failed > 0
-                                    ? '${backup.jobSummary.failed} 项等待重试或需手动处理'
-                                    : '后台定时执行；Android 使用前台服务，iOS 由系统调度',
+                                    ? '${backup.jobSummary.failed} 项待处理'
+                                    : null,
                                 value: prefs.autoBackupEnabled,
                                 onChanged: (value) => unawaited(
                                   _updateBackup(
@@ -301,7 +301,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               _SettingSwitchRow(
                                 icon: PhosphorIconsRegular.images,
                                 title: '照片',
-                                subtitle: '自动备份照片与实况照片',
                                 value: prefs.includePhotos,
                                 onChanged: (value) => unawaited(
                                   _updateBackup(
@@ -313,7 +312,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               _SettingSwitchRow(
                                 icon: PhosphorIconsRegular.filmStrip,
                                 title: '视频',
-                                subtitle: '自动备份本机视频',
                                 value: prefs.includeVideos,
                                 onChanged: (value) => unawaited(
                                   _updateBackup(
@@ -325,7 +323,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               _SettingSwitchRow(
                                 icon: PhosphorIconsRegular.wifiHigh,
                                 title: '仅 Wi-Fi',
-                                subtitle: '避免使用移动网络上传',
                                 value: prefs.wifiOnly,
                                 onChanged: (value) => unawaited(
                                   _updateBackup(
@@ -337,7 +334,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               _SettingSwitchRow(
                                 icon: PhosphorIconsRegular.lightning,
                                 title: '仅充电时',
-                                subtitle: '电量充足或连接电源后再备份',
                                 value: prefs.chargingOnly,
                                 onChanged: (value) => unawaited(
                                   _updateBackup(
@@ -352,7 +348,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         RDriveButton(
                           label: backup.running
                               ? '正在备份 ${backup.done} / ${backup.total}'
-                              : '立即备份新增内容',
+                              : '立即备份',
                           icon: PhosphorIconsRegular.cloudArrowUp,
                           loading: backup.running,
                           expanded: true,
@@ -362,7 +358,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           Padding(
                             padding: const EdgeInsets.only(top: 8),
                             child: Text(
-                              '至少选择照片或视频中的一种。',
+                              '至少选择一种媒体类型',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 12,
@@ -408,10 +404,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             title: '同步相册',
                             subtitle:
                                 prefs.syncScope == BackupSyncScope.allMedia
-                                ? '扫描全部系统相册'
+                                ? null
                                 : backup.selectedAlbumIds.isEmpty
-                                ? '尚未选择系统相册'
-                                : '仅扫描已选的 ${backup.selectedAlbumIds.length} 个相册',
+                                ? '未选择相册'
+                                : '${backup.selectedAlbumIds.length} 个相册',
                             value: prefs.syncScope == BackupSyncScope.allMedia
                                 ? '全部媒体'
                                 : '仅所选',
@@ -449,7 +445,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 _SettingNavRow(
                                   icon: PhosphorIconsRegular.folder,
                                   title: '同步目录',
-                                  subtitle: '位于「我的空间」下的目录',
                                   value: prefs.dedicatedFolderName,
                                   dense: true,
                                   onTap: () => _editFolderName(
@@ -468,7 +463,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 _SettingNavRow(
                                   icon: PhosphorIconsRegular.hardDrives,
                                   title: '设备目录',
-                                  subtitle: '用于区分不同手机的备份',
                                   value: prefs.deviceFolderName,
                                   dense: true,
                                   onTap: () => _editFolderName(
@@ -495,7 +489,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     10,
                                   ),
                                   child: Text(
-                                    '在「我的空间」下为每个本地相册创建同名文件夹。同一媒体属于多个相册时会自动建立引用链接，物理内容仍只保存一份。',
+                                    '按本地相册创建同名文件夹，同一媒体自动复用。',
                                     style: TextStyle(
                                       fontSize: 12,
                                       height: 1.45,
@@ -519,7 +513,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           child: _SettingNavRow(
                             icon: PhosphorIconsRegular.hardDrives,
                             title: '预览图缓存',
-                            subtitle: '最近使用的缩略图，按 200 MB 上限自动清理',
                             value: _cacheBytes == null
                                 ? '计算中'
                                 : formatBytes(_cacheBytes!),
@@ -550,15 +543,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           child: Column(
                             children: [
-                              const _InfoRow(
-                                label: '客户端版本',
-                                value: '0.2.0 · 相册同步预览',
-                              ),
-                              _SettingDivider(color: colors.border),
-                              const _InfoRow(
-                                label: '离线能力',
-                                value: '缓存浏览 · 下载预览',
-                              ),
+                              const _InfoRow(label: '版本', value: '0.2.0'),
                             ],
                           ),
                         ),
@@ -572,7 +557,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             final confirmed = await showConfirmDialog(
                               context,
                               title: '退出登录',
-                              message: '退出后将停止正在进行的传输，离线缓存仍会保留在本机。',
+                              message: '正在进行的传输将停止，离线缓存会保留。',
                               confirmLabel: '退出登录',
                               destructive: true,
                             );
@@ -598,14 +583,14 @@ class _SettingSwitchRow extends StatelessWidget {
   const _SettingSwitchRow({
     required this.icon,
     required this.title,
-    required this.subtitle,
+    this.subtitle,
     required this.value,
     required this.onChanged,
   });
 
   final IconData icon;
   final String title;
-  final String subtitle;
+  final String? subtitle;
   final bool value;
   final ValueChanged<bool> onChanged;
 
@@ -639,15 +624,17 @@ class _SettingSwitchRow extends StatelessWidget {
                     color: colors.foreground,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: colors.mutedForeground,
-                    height: 1.3,
+                if (subtitle != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle!,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: colors.mutedForeground,
+                      height: 1.3,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -674,7 +661,7 @@ class _SettingNavRow extends StatelessWidget {
   const _SettingNavRow({
     required this.icon,
     required this.title,
-    required this.subtitle,
+    this.subtitle,
     required this.value,
     required this.onTap,
     this.dense = false,
@@ -682,7 +669,7 @@ class _SettingNavRow extends StatelessWidget {
 
   final IconData icon;
   final String title;
-  final String subtitle;
+  final String? subtitle;
   final String value;
   final VoidCallback onTap;
   final bool dense;
@@ -720,15 +707,17 @@ class _SettingNavRow extends StatelessWidget {
                       color: colors.foreground,
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: colors.mutedForeground,
-                      height: 1.3,
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle!,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: colors.mutedForeground,
+                        height: 1.3,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),

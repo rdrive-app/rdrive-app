@@ -110,8 +110,8 @@ class MediaActionButton extends StatelessWidget {
           opacity: onTap == null ? 0.36 : 1,
           child: RDrivePressable(
             onTap: enabled ? onTap : null,
-            scaleOnPress: 0.92,
-            opacityOnPress: 0.72,
+            scaleOnPress: 0.94,
+            opacityOnPress: 0.88,
             child: SizedBox(
               width: 38,
               height: 38,

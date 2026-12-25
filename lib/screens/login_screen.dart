@@ -121,16 +121,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             height: 1.15,
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '你的私有云盘，随时随地访问',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: colors.mutedForeground,
-                            height: 1.4,
-                          ),
-                        ),
-                        const SizedBox(height: 26),
+                        const SizedBox(height: 22),
                         RDriveCard(
                           padding: const EdgeInsets.all(18),
                           borderRadius: 16,
@@ -257,18 +248,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                               ),
                             ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          '手机与电脑需连接到同一网络，服务器地址填 RDrive 的访问地址',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: colors.mutedForeground.withValues(
-                              alpha: 0.85,
-                            ),
-                            height: 1.5,
                           ),
                         ),
                       ],

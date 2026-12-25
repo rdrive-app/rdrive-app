@@ -516,9 +516,9 @@ String _assetTitle(AssetEntity asset) {
 String? _metadataStatusMessage(String? status, String? error) {
   if (error != null && error.isNotEmpty) return '元数据解析失败：$error';
   return switch (status) {
-    'pending' => '服务器正在解析媒体元数据，稍后会自动显示更多参数。',
-    'unsupported' => '当前服务器暂不支持解析该格式的完整元数据。',
-    'failed' => '该媒体元数据解析失败，但原文件与预览不受影响。',
+    'pending' => '正在解析元数据…',
+    'unsupported' => '该格式暂不支持解析',
+    'failed' => '元数据解析失败',
     _ => null,
   };
 }

@@ -383,7 +383,7 @@ class _FilesScreenState extends State<FilesScreen> {
     final confirmed = await showConfirmDialog(
       context,
       title: '移入回收站',
-      message: '确定将「${node.name}」移入回收站吗？之后可在 Web 端恢复。',
+      message: '「${node.name}」将移入回收站，可在 Web 端恢复。',
       confirmLabel: '移入回收站',
       destructive: true,
     );
@@ -439,7 +439,7 @@ class _FilesScreenState extends State<FilesScreen> {
       if (task == null) {
         showRDriveToast(context, '该文件已在离线缓存中');
       } else {
-        showRDriveToast(context, '已加入下载队列，可在「传输」中查看');
+        showRDriveToast(context, '已加入下载队列');
       }
     } on ApiException catch (error) {
       if (!mounted) return;
@@ -503,7 +503,7 @@ class _FilesScreenState extends State<FilesScreen> {
                           Flexible(
                             child: Text(
                               node.isFolder
-                                  ? '文件夹'
+                                  ? formatDateTime(node.updatedAt)
                                   : '${entry.isLive ? '实况照片 · ' : ''}${formatBytes(node.sizeBytes)} · ${formatDateTime(node.updatedAt)}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -715,75 +715,71 @@ class _FilesScreenState extends State<FilesScreen> {
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
       child: Row(
         children: [
-          if (_crumbs.isNotEmpty)
+          if (_crumbs.isNotEmpty) ...[
             RDriveIconButton(
               icon: PhosphorIconsRegular.arrowLeft,
               size: 32,
               iconSize: 16,
               tooltip: '返回上一级',
               onPressed: _goBack,
-            )
-          else
-            const SizedBox(width: 4),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: Row(
-                children: [
-                  RDrivePressable(
-                    onTap: _goToRoot,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 5,
-                      ),
-                      child: Text(
-                        '我的空间',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: _crumbs.isEmpty
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: _crumbs.isEmpty
-                              ? colors.foreground
-                              : colors.mutedForeground,
-                        ),
-                      ),
-                    ),
-                  ),
-                  for (var i = 0; i < _crumbs.length; i++) ...[
-                    Icon(
-                      PhosphorIconsRegular.caretRight,
-                      size: 11,
-                      color: colors.mutedForeground.withValues(alpha: 0.7),
-                    ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Row(
+                  children: [
                     RDrivePressable(
-                      onTap: () => _goToCrumb(i),
+                      onTap: _goToRoot,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 4,
                           vertical: 5,
                         ),
                         child: Text(
-                          _crumbs[i].name,
+                          '我的空间',
                           style: TextStyle(
                             fontSize: 12.5,
-                            fontWeight: i == _crumbs.length - 1
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            color: i == _crumbs.length - 1
-                                ? colors.foreground
-                                : colors.mutedForeground,
+                            fontWeight: FontWeight.w500,
+                            color: colors.mutedForeground,
                           ),
                         ),
                       ),
                     ),
+                    for (var i = 0; i < _crumbs.length; i++) ...[
+                      Icon(
+                        PhosphorIconsRegular.caretRight,
+                        size: 11,
+                        color: colors.mutedForeground.withValues(alpha: 0.7),
+                      ),
+                      RDrivePressable(
+                        onTap: () => _goToCrumb(i),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 5,
+                          ),
+                          child: Text(
+                            _crumbs[i].name,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: i == _crumbs.length - 1
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: i == _crumbs.length - 1
+                                  ? colors.foreground
+                                  : colors.mutedForeground,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-          ),
+          ] else
+            const Spacer(),
           RDriveIconButton(
             icon: _viewMode == FilesViewMode.grid
                 ? PhosphorIconsRegular.listBullets
@@ -828,7 +824,6 @@ class _FilesScreenState extends State<FilesScreen> {
       return const RDriveEmptyState(
         icon: PhosphorIconsRegular.magnifyingGlass,
         title: '搜索我的空间',
-        message: '输入文件名或文件夹名称，搜索网盘中的所有内容',
       );
     }
 
@@ -856,13 +851,12 @@ class _FilesScreenState extends State<FilesScreen> {
               const RDriveEmptyState(
                 icon: PhosphorIconsRegular.magnifyingGlass,
                 title: '没有找到相关文件',
-                message: '换个关键词试试',
               )
             else
               RDriveEmptyState(
                 icon: PhosphorIconsRegular.folderOpen,
-                title: _currentFolderId == null ? '我的空间还是空的' : '这个文件夹是空的',
-                message: '点击右上角的上传按钮添加文件，或新建一个文件夹',
+                title: _currentFolderId == null ? '这里还是空的' : '文件夹为空',
+                message: _currentFolderId == null ? '点击右上角上传文件' : null,
               ),
           ],
         ),
@@ -1106,7 +1100,7 @@ class _NodeRow extends StatelessWidget {
                 const SizedBox(height: 3),
                 Text(
                   node.isFolder
-                      ? '文件夹'
+                      ? date
                       : '${entry.isLive ? '实况照片 · ' : ''}${formatBytes(node.sizeBytes)} · $date',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

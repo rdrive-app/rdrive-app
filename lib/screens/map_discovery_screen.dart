@@ -30,13 +30,16 @@ class _MapDiscoveryScreenState extends State<MapDiscoveryScreen> {
   String? _error;
   Timer? _reloadTimer;
   int _requestSerial = 0;
+  bool _mapReady = false;
+  bool _pendingInitialFit = false;
+  List<MediaMapCluster>? _pendingFit;
 
   AppController get _controller => widget.controller;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_loadClusters(zoom: 2));
+    unawaited(_loadClusters(zoom: 2, fitInitial: true));
   }
 
   @override
@@ -70,8 +73,15 @@ class _MapDiscoveryScreenState extends State<MapDiscoveryScreen> {
     double? minLat,
     double? maxLon,
     double? maxLat,
+    bool fitInitial = false,
   }) async {
     final serial = ++_requestSerial;
+    if (fitInitial) {
+      _pendingInitialFit = true;
+    } else {
+      _pendingInitialFit = false;
+      _pendingFit = null;
+    }
     if (mounted) setState(() => _error = null);
     try {
       final clusters = await _controller.media.mapClusters(
@@ -86,20 +96,60 @@ class _MapDiscoveryScreenState extends State<MapDiscoveryScreen> {
         _clusters = clusters;
         _loading = false;
       });
+      if (_pendingInitialFit) {
+        _pendingInitialFit = false;
+        if (clusters.isNotEmpty) {
+          if (_mapReady) {
+            _fitToClusters(clusters);
+          } else {
+            _pendingFit = clusters;
+          }
+        }
+      }
     } on ApiException catch (error) {
       if (error.isUnauthorized) _controller.handleUnauthorized();
       if (!mounted || serial != _requestSerial) return;
+      _pendingInitialFit = false;
       setState(() {
         _loading = false;
         _error = error.message;
       });
     } catch (error) {
       if (!mounted || serial != _requestSerial) return;
+      _pendingInitialFit = false;
       setState(() {
         _loading = false;
         _error = '加载地图聚类失败：$error';
       });
     }
+  }
+
+  void _fitToClusters(List<MediaMapCluster> clusters) {
+    if (!_mapReady || clusters.isEmpty) return;
+    var minLat = clusters.first.minLatitude;
+    var maxLat = clusters.first.maxLatitude;
+    var minLon = clusters.first.minLongitude;
+    var maxLon = clusters.first.maxLongitude;
+    for (final cluster in clusters.skip(1)) {
+      if (cluster.minLatitude < minLat) minLat = cluster.minLatitude;
+      if (cluster.maxLatitude > maxLat) maxLat = cluster.maxLatitude;
+      if (cluster.minLongitude < minLon) minLon = cluster.minLongitude;
+      if (cluster.maxLongitude > maxLon) maxLon = cluster.maxLongitude;
+    }
+    if ((maxLat - minLat).abs() < 1e-6 && (maxLon - minLon).abs() < 1e-6) {
+      _mapController.move(
+        LatLng(clusters.first.latitude, clusters.first.longitude),
+        12,
+      );
+      return;
+    }
+    _mapController.fitCamera(
+      CameraFit.bounds(
+        bounds: LatLngBounds(LatLng(minLat, minLon), LatLng(maxLat, maxLon)),
+        padding: const EdgeInsets.all(56),
+        maxZoom: 12,
+      ),
+    );
   }
 
   Future<void> _openAsset(RDriveMediaAsset asset) {
@@ -158,10 +208,10 @@ class _MapDiscoveryScreenState extends State<MapDiscoveryScreen> {
             RDriveTopBar(
               title: '媒体地图',
               subtitle: _loading
-                  ? '正在聚合带位置的照片…'
+                  ? '加载中…'
                   : _error == null
-                  ? '${_clusters.length} 个位置聚类 · 缩放地图查看细节'
-                  : '地图数据暂不可用',
+                  ? '${_clusters.length} 个地点'
+                  : null,
               leading: RDriveIconButton(
                 icon: PhosphorIconsRegular.arrowLeft,
                 tooltip: '返回',
@@ -178,6 +228,12 @@ class _MapDiscoveryScreenState extends State<MapDiscoveryScreen> {
                       initialZoom: 2,
                       minZoom: 1.5,
                       maxZoom: 18,
+                      onMapReady: () {
+                        _mapReady = true;
+                        final pending = _pendingFit;
+                        _pendingFit = null;
+                        if (pending != null) _fitToClusters(pending);
+                      },
                       interactionOptions: const InteractionOptions(
                         flags:
                             InteractiveFlag.drag |
@@ -202,7 +258,7 @@ class _MapDiscoveryScreenState extends State<MapDiscoveryScreen> {
                       top: 12,
                       child: _MapNotice(
                         icon: PhosphorIconsRegular.arrowClockwise,
-                        label: '正在加载位置聚类…',
+                        label: '加载中…',
                         background: colors.card,
                         foreground: colors.foreground,
                       ),
@@ -236,7 +292,7 @@ class _MapDiscoveryScreenState extends State<MapDiscoveryScreen> {
                             const SizedBox(width: 9),
                             Expanded(
                               child: Text(
-                                '当前视野内没有带 GPS 信息的媒体。上传带 EXIF 位置的照片或视频后会自动出现在这里。',
+                                '当前区域暂无带位置的照片',
                                 style: TextStyle(
                                   fontSize: 12,
                                   height: 1.45,

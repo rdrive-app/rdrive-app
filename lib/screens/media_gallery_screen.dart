@@ -55,8 +55,7 @@ class MediaGalleryScreen extends StatelessWidget {
               child: items.isEmpty
                   ? const RDriveEmptyState(
                       icon: PhosphorIconsRegular.images,
-                      title: '没有媒体内容',
-                      message: '这里会展示属于该分组或回忆的照片与视频',
+                      title: '暂无媒体',
                     )
                   : GridView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),

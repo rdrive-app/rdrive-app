@@ -172,13 +172,13 @@ class _RDriveVideoPlayerState extends State<RDriveVideoPlayer> {
               _CastOptionTile(
                 icon: PhosphorIconsRegular.airplay,
                 title: 'AirPlay',
-                subtitle: '投放到 Apple TV 或兼容的 AirPlay 设备',
+                subtitle: 'AirPlay 设备',
                 onTap: () => Navigator.of(sheetContext).pop('airplay'),
               ),
             _CastOptionTile(
               icon: PhosphorIconsRegular.screencast,
               title: 'Chromecast',
-              subtitle: '搜索同一 Wi-Fi 下的 Google Cast 设备',
+              subtitle: '同一 Wi-Fi 下的 Chromecast',
               onTap: () => Navigator.of(sheetContext).pop('chromecast'),
             ),
           ],
@@ -223,7 +223,7 @@ class _RDriveVideoPlayerState extends State<RDriveVideoPlayer> {
   Future<void> _connectChromecast(nvp_cast.CastDevice device) async {
     final resolver = widget.resolveCastSource;
     if (resolver == null) {
-      showRDriveToast(context, '此视频暂不支持投放，请先上传到「我的空间」', error: true);
+      showRDriveToast(context, '请先将视频上传到云端', error: true);
       return;
     }
     RDriveCastSource? source;
@@ -232,7 +232,7 @@ class _RDriveVideoPlayerState extends State<RDriveVideoPlayer> {
       source = await resolver();
       if (source == null) {
         if (mounted) {
-          showRDriveToast(context, '私密空间或本机视频请先下载/上传后再投放', error: true);
+          showRDriveToast(context, '该视频暂不支持投放', error: true);
         }
         return;
       }
@@ -973,7 +973,7 @@ class _ChromecastPickerState extends State<_ChromecastPicker> {
                 children: [
                   RDriveSpinner(size: 24),
                   SizedBox(height: 12),
-                  Text('正在搜索同一网络下的 Chromecast…'),
+                  Text('正在搜索设备…'),
                 ],
               ),
             );
@@ -992,9 +992,7 @@ class _ChromecastPickerState extends State<_ChromecastPicker> {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    snapshot.hasError
-                        ? '无法搜索投放设备，请检查局域网权限'
-                        : '未发现 Chromecast 设备',
+                    snapshot.hasError ? '无法搜索设备，请检查网络权限' : '未发现设备',
                     style: TextStyle(
                       fontSize: 13,
                       color: colors.mutedForeground,

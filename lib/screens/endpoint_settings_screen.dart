@@ -70,7 +70,7 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
         appVersion: '0.2.0',
       );
       await _loadDeviceCredential();
-      if (mounted) showRDriveToast(context, '已创建后台同步专用凭据');
+      if (mounted) showRDriveToast(context, '凭据已创建');
     } catch (error) {
       if (mounted) setState(() => _error = '创建设备凭据失败：$error');
     } finally {
@@ -82,7 +82,7 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
     final confirmed = await showConfirmDialog(
       context,
       title: '移除设备凭据',
-      message: '移除后，后台任务将不再使用该设备凭据。你仍可在此共享同一账号的网页端设备列表中撤销它。',
+      message: '移除后后台任务将改用登录令牌。',
       confirmLabel: '移除',
       destructive: true,
     );
@@ -203,7 +203,7 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
       final reachable = publicReachable || privateReachable;
       showRDriveToast(
         context,
-        reachable ? '网络配置已保存并应用' : '配置已保存，但当前地址暂不可达',
+        reachable ? '已保存并应用' : '已保存，当前地址不可达',
         error: !reachable,
       );
       Navigator.of(context).pop();
@@ -265,7 +265,7 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '按 Wi-Fi 自动切换地址',
+                                    '按 Wi-Fi 切换',
                                     style: TextStyle(
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w500,
@@ -275,8 +275,8 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
                                   const SizedBox(height: 2),
                                   Text(
                                     _autoSwitch
-                                        ? '连接受信任 Wi-Fi 时优先使用内网地址，其他网络使用外网地址'
-                                        : '已关闭自动切换，将始终使用外网地址',
+                                        ? '受信任 Wi-Fi 下使用内网地址'
+                                        : '始终使用外网地址',
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       height: 1.35,
@@ -303,7 +303,7 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
                           children: [
                             RDriveTextField(
                               controller: _publicController,
-                              label: '外网地址（公网）',
+                              label: '外网地址',
                               hintText: 'https://drive.example.com',
                               prefixIcon: PhosphorIconsRegular.link,
                               keyboardType: TextInputType.url,
@@ -311,19 +311,10 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
                             const SizedBox(height: 12),
                             RDriveTextField(
                               controller: _privateController,
-                              label: '内网地址（本机 / 同一 Wi-Fi）',
+                              label: '内网地址',
                               hintText: 'http://192.168.1.20:7331',
                               prefixIcon: PhosphorIconsRegular.wifiHigh,
                               keyboardType: TextInputType.url,
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              '规则：受信任 Wi-Fi 下先探测内网地址，不可达或不在受信任网络时回退外网地址。切换前核对实例标识，不匹配时不会发送登录令牌。',
-                              style: TextStyle(
-                                fontSize: 12,
-                                height: 1.45,
-                                color: colors.mutedForeground,
-                              ),
                             ),
                           ],
                         ),
@@ -375,7 +366,7 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 12),
                                 child: Text(
-                                  '尚未添加受信任网络。添加后，仅连接这些 Wi-Fi 时才尝试切换到内网地址。',
+                                  '暂无受信任 Wi-Fi',
                                   style: TextStyle(
                                     fontSize: 12,
                                     height: 1.45,
@@ -483,8 +474,8 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
                                 Expanded(
                                   child: Text(
                                     _hasDeviceCredential
-                                        ? '已启用专用凭据 · ${_shortId(_deviceId)}'
-                                        : '未启用，后台任务暂用登录令牌',
+                                        ? '已启用 · ${_shortId(_deviceId)}'
+                                        : '未启用',
                                     style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w600,
@@ -494,20 +485,9 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 9),
-                            Text(
-                              '设备凭据与账号登录会话分离，可在服务端设备列表中单独撤销。',
-                              style: TextStyle(
-                                fontSize: 12,
-                                height: 1.45,
-                                color: colors.mutedForeground,
-                              ),
-                            ),
                             const SizedBox(height: 10),
                             RDriveButton(
-                              label: _hasDeviceCredential
-                                  ? '移除本机凭据'
-                                  : '创建后台同步凭据',
+                              label: _hasDeviceCredential ? '移除凭据' : '创建凭据',
                               icon: _hasDeviceCredential
                                   ? PhosphorIconsRegular.trash
                                   : PhosphorIconsRegular.lock,
@@ -619,10 +599,10 @@ class _RouteStatusCard extends StatelessWidget {
                   children: [
                     Text(
                       router.switching
-                          ? '正在探测可用地址…'
+                          ? '正在探测…'
                           : router.route == EndpointRoute.private
-                          ? '当前使用内网地址'
-                          : '当前使用外网地址',
+                          ? '内网连接'
+                          : '外网连接',
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -656,7 +636,7 @@ class _RouteStatusCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            '当前 Wi-Fi：${router.connectedWifiName ?? '未识别'} · 自动切换：${(router.profile?.autoSwitch ?? true) ? '已开启' : '已关闭'}',
+            '${router.connectedWifiName ?? '未识别 Wi-Fi'} · 自动切换${(router.profile?.autoSwitch ?? true) ? '开' : '关'}',
             style: TextStyle(fontSize: 11.5, color: colors.mutedForeground),
           ),
           if (router.lastError != null) ...[
@@ -720,7 +700,7 @@ class _ProbeResultCard extends StatelessWidget {
           row('公网', result.publicProbe),
           if (result.privateProbe != null) row('内网', result.privateProbe!),
           Text(
-            result.instanceMatches ? '实例标识一致，可安全切换' : '实例标识不一致，已阻止切换',
+            result.instanceMatches ? '实例一致' : '实例不一致，已阻止切换',
             style: TextStyle(
               fontSize: 11,
               color: result.instanceMatches

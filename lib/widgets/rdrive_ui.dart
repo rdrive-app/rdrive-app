@@ -11,7 +11,7 @@ class RDrivePressable extends StatefulWidget {
     this.onTap,
     this.onLongPress,
     this.scaleOnPress = 0.985,
-    this.opacityOnPress = 0.86,
+    this.opacityOnPress = 0.9,
   });
 
   final Widget child;
@@ -44,13 +44,16 @@ class _RDrivePressableState extends State<RDrivePressable> {
       onLongPress: widget.onLongPress,
       child: AnimatedScale(
         scale: _pressed ? widget.scaleOnPress : 1,
-        duration: const Duration(milliseconds: 90),
-        curve: Curves.easeOut,
-        child: AnimatedOpacity(
-          opacity: _pressed ? widget.opacityOnPress : 1,
-          duration: const Duration(milliseconds: 90),
-          child: widget.child,
-        ),
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOutCubic,
+        child: widget.opacityOnPress >= 1
+            ? widget.child
+            : AnimatedOpacity(
+                opacity: _pressed ? widget.opacityOnPress : 1,
+                duration: const Duration(milliseconds: 110),
+                curve: Curves.easeOutCubic,
+                child: widget.child,
+              ),
       ),
     );
   }
@@ -513,6 +516,52 @@ class RDriveBadge extends StatelessWidget {
   }
 }
 
+class RDriveFilterChip extends StatelessWidget {
+  const RDriveFilterChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = RDriveColors.of(context);
+    return RDrivePressable(
+      onTap: onTap,
+      scaleOnPress: 0.96,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? colors.foreground : colors.card,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected
+                ? colors.foreground
+                : colors.border.withValues(alpha: 0.85),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? colors.background : colors.mutedForeground,
+            height: 1.2,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class RDriveProgressBar extends StatelessWidget {
   const RDriveProgressBar({
     super.key,
@@ -772,20 +821,24 @@ class RDriveSegment extends StatelessWidget {
                 onTap: () => onChanged(i),
                 scaleOnPress: 0.97,
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
                   height: 34,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: i == index ? colors.card : Colors.transparent,
+                    color: i == index
+                        ? colors.card
+                        : colors.card.withValues(alpha: 0),
                     borderRadius: BorderRadius.circular(9),
-                    border: i == index
-                        ? Border.all(
-                            color: colors.border.withValues(alpha: 0.8),
-                          )
-                        : null,
+                    border: Border.all(
+                      color: i == index
+                          ? colors.border.withValues(alpha: 0.8)
+                          : colors.border.withValues(alpha: 0),
+                    ),
                   ),
-                  child: Text(
-                    options[i],
+                  child: AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -793,6 +846,7 @@ class RDriveSegment extends StatelessWidget {
                           ? colors.foreground
                           : colors.mutedForeground,
                     ),
+                    child: Text(options[i]),
                   ),
                 ),
               ),
@@ -896,15 +950,15 @@ class RDriveBottomNav extends StatelessWidget {
             Expanded(
               child: RDrivePressable(
                 onTap: () => onTap(i),
-                scaleOnPress: 0.95,
+                scaleOnPress: 0.96,
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
+                  duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOut,
                   height: double.infinity,
                   decoration: BoxDecoration(
                     color: i == currentIndex
                         ? colors.accent
-                        : Colors.transparent,
+                        : colors.accent.withValues(alpha: 0),
                     borderRadius: BorderRadius.circular(15),
                   ),
                   child: Column(
@@ -913,14 +967,32 @@ class RDriveBottomNav extends StatelessWidget {
                       Stack(
                         clipBehavior: Clip.none,
                         children: [
-                          Icon(
-                            i == currentIndex
-                                ? items[i].activeIcon
-                                : items[i].icon,
-                            size: 22,
-                            color: i == currentIndex
-                                ? colors.onAccent
-                                : colors.mutedForeground,
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 180),
+                            switchInCurve: Curves.easeOut,
+                            switchOutCurve: Curves.easeIn,
+                            transitionBuilder: (child, animation) {
+                              return FadeTransition(
+                                opacity: animation,
+                                child: ScaleTransition(
+                                  scale: Tween<double>(
+                                    begin: 0.92,
+                                    end: 1,
+                                  ).animate(animation),
+                                  child: child,
+                                ),
+                              );
+                            },
+                            child: Icon(
+                              i == currentIndex
+                                  ? items[i].activeIcon
+                                  : items[i].icon,
+                              key: ValueKey<bool>(i == currentIndex),
+                              size: 22,
+                              color: i == currentIndex
+                                  ? colors.onAccent
+                                  : colors.mutedForeground,
+                            ),
                           ),
                           if (items[i].badge > 0)
                             Positioned(
@@ -959,10 +1031,9 @@ class RDriveBottomNav extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 3),
-                      Text(
-                        items[i].label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      AnimatedDefaultTextStyle(
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOut,
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: i == currentIndex
@@ -972,6 +1043,11 @@ class RDriveBottomNav extends StatelessWidget {
                               ? colors.onAccent
                               : colors.mutedForeground,
                           height: 1.2,
+                        ),
+                        child: Text(
+                          items[i].label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ],

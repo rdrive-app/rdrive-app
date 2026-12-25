@@ -219,7 +219,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         builder: (_) => MediaGalleryScreen(
           controller: _controller,
           title: stack.title,
-          subtitle: '${stack.items.length} 项 · 同一资产组',
+          subtitle: '${stack.items.length} 项',
           items: stack.items,
         ),
       ),
@@ -261,7 +261,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
           children: [
             RDriveTopBar(
               title: '发现',
-              subtitle: '搜索、回忆、地图与媒体整理',
               actions: [
                 RDriveIconButton(
                   icon: PhosphorIconsRegular.arrowClockwise,
@@ -325,17 +324,17 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                       ] else ...[
                         if (_memories.isNotEmpty) ...[
                           const SizedBox(height: 20),
-                          const RDriveSectionTitle('Memories · 回忆'),
+                          const RDriveSectionTitle('回忆'),
                           _buildMemories(colors),
                         ],
                         const SizedBox(height: 20),
-                        const RDriveSectionTitle('位置与整理'),
+                        const RDriveSectionTitle('地点与整理'),
                         _buildMapCard(colors),
                         const SizedBox(height: 10),
                         _buildDuplicatesCard(colors),
                         if (_stacks.isNotEmpty) ...[
                           const SizedBox(height: 20),
-                          const RDriveSectionTitle('资产组 · Stacks'),
+                          const RDriveSectionTitle('资产组'),
                           _buildStacks(colors),
                         ],
                       ],
@@ -361,7 +360,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
               Expanded(
                 child: RDriveTextField(
                   controller: _searchController,
-                  hintText: '搜索文件名、相机、创作者、专辑…',
+                  hintText: '搜索文件名、相机、创作者…',
                   prefixIcon: PhosphorIconsRegular.magnifyingGlass,
                   textInputAction: TextInputAction.search,
                   onSubmitted: (_) => unawaited(_search()),
@@ -392,31 +391,31 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                _RangePill(
+                RDriveFilterChip(
                   label: '全部时间',
                   selected: _range == _TimelineRange.all,
                   onTap: () => _setRange(_TimelineRange.all),
                 ),
                 const SizedBox(width: 7),
-                _RangePill(
+                RDriveFilterChip(
                   label: '今年',
                   selected: _range == _TimelineRange.thisYear,
                   onTap: () => _setRange(_TimelineRange.thisYear),
                 ),
                 const SizedBox(width: 7),
-                _RangePill(
+                RDriveFilterChip(
                   label: '去年',
                   selected: _range == _TimelineRange.lastYear,
                   onTap: () => _setRange(_TimelineRange.lastYear),
                 ),
                 const SizedBox(width: 7),
-                _RangePill(
+                RDriveFilterChip(
                   label: '本月',
                   selected: _range == _TimelineRange.thisMonth,
                   onTap: () => _setRange(_TimelineRange.thisMonth),
                 ),
                 const SizedBox(width: 7),
-                _RangePill(
+                RDriveFilterChip(
                   label: '带位置',
                   selected: _range == _TimelineRange.located,
                   onTap: () => _setRange(_TimelineRange.located),
@@ -447,8 +446,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     if (_searchResults.isEmpty) {
       return const RDriveEmptyState(
         icon: PhosphorIconsRegular.magnifyingGlass,
-        title: '没有匹配的媒体',
-        message: '可尝试更短的文件名、相机型号，或切换时间筛选范围',
+        title: '没有匹配结果',
       );
     }
     return Column(
@@ -522,7 +520,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Text(
-              '仅显示前 ${_searchResults.length} 项，请输入关键词或缩小时间范围',
+              '仅显示前 ${_searchResults.length} 项',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 11.5, color: colors.mutedForeground),
             ),
@@ -541,6 +539,13 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     final backup = _controller.backup;
     final summary = backup.jobSummary;
     final gate = backup.gateMessage;
+    final subtitle =
+        gate ??
+        (summary.failed > 0
+            ? '失败 ${summary.failed} 项${summary.pending > 0 ? ' · 待处理 ${summary.pending} 项' : ''}'
+            : summary.pending > 0
+            ? '待备份 ${summary.pending} 项'
+            : null);
     return RDriveCard(
       padding: const EdgeInsets.all(14),
       onTap: _openSyncCenter,
@@ -574,7 +579,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                           : backup.preferences.backupPaused
                           ? '自动备份已暂停'
                           : backup.preferences.autoBackupEnabled
-                          ? '备份健康'
+                          ? '自动备份已开启'
                           : '自动备份未开启',
                       style: TextStyle(
                         fontSize: 14,
@@ -582,18 +587,20 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                         color: colors.foreground,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      gate ?? summaryText(summary.pending, summary.failed),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: summary.failed > 0
-                            ? colors.destructive
-                            : colors.mutedForeground,
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: summary.failed > 0
+                              ? colors.destructive
+                              : colors.mutedForeground,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -633,12 +640,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         ],
       ),
     );
-  }
-
-  String summaryText(int pending, int failed) {
-    if (failed > 0) return '待处理 $pending 项 · 失败 $failed 项，点击查看失败原因';
-    if (pending > 0) return '待备份 $pending 项';
-    return '当前没有积压任务';
   }
 
   String _timeLabel(DateTime? value) {
@@ -768,7 +769,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '按位置聚类浏览带 GPS 信息的照片和视频',
+                  '按拍摄地点浏览',
                   style: TextStyle(
                     fontSize: 11.5,
                     color: colors.mutedForeground,
@@ -823,8 +824,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                 const SizedBox(height: 2),
                 Text(
                   _duplicates.isEmpty
-                      ? '未发现多个位置引用相同内容的媒体'
-                      : '${_duplicates.length} 组同一内容的多入口引用',
+                      ? '未发现重复引用'
+                      : '${_duplicates.length} 组重复引用',
                   style: TextStyle(
                     fontSize: 11.5,
                     color: colors.mutedForeground,
@@ -915,43 +916,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-class _RangePill extends StatelessWidget {
-  const _RangePill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = RDriveColors.of(context);
-    return RDrivePressable(
-      onTap: onTap,
-      scaleOnPress: 0.96,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? colors.primary : colors.secondary,
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-            color: selected ? colors.onAccent : colors.mutedForeground,
-          ),
-        ),
       ),
     );
   }

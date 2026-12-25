@@ -79,7 +79,7 @@ class _DuplicateMediaScreenState extends State<DuplicateMediaScreen> {
     final confirmed = await showConfirmDialog(
       context,
       title: '移除这个重复入口',
-      message: '只会将「${item.name}」移入回收站。若其他位置仍引用相同内容，底层文件数据不会删除。',
+      message: '「${item.name}」将移入回收站。',
       confirmLabel: '移入回收站',
       destructive: true,
     );
@@ -111,8 +111,8 @@ class _DuplicateMediaScreenState extends State<DuplicateMediaScreen> {
             RDriveTopBar(
               title: '重复媒体',
               subtitle: _groups.isEmpty
-                  ? '同一文件实体的多个目录入口'
-                  : '${_groups.length} 组 · $extraEntries 个多余入口',
+                  ? null
+                  : '${_groups.length} 组 · 多余 $extraEntries 个入口',
               leading: RDriveIconButton(
                 icon: PhosphorIconsRegular.arrowLeft,
                 tooltip: '返回',
@@ -144,7 +144,6 @@ class _DuplicateMediaScreenState extends State<DuplicateMediaScreen> {
                   ? const RDriveEmptyState(
                       icon: PhosphorIconsRegular.checkCircle,
                       title: '没有发现重复内容',
-                      message: '相同 SHA-256 内容仍被多个位置引用时会显示在这里',
                     )
                   : RefreshIndicator(
                       onRefresh: _load,
@@ -153,31 +152,6 @@ class _DuplicateMediaScreenState extends State<DuplicateMediaScreen> {
                       child: ListView(
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
                         children: [
-                          RDriveCard(
-                            padding: const EdgeInsets.all(13),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Icon(
-                                  PhosphorIconsRegular.info,
-                                  size: 17,
-                                  color: colors.primary,
-                                ),
-                                const SizedBox(width: 9),
-                                Expanded(
-                                  child: Text(
-                                    'RDrive 不会自动删除重复文件。同一内容只存储一份，这里列出指向它的多个目录入口；移除入口不会破坏其他引用，全部入口移除后才会回收空间。',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      height: 1.45,
-                                      color: colors.mutedForeground,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 14),
                           for (final group in _groups)
                             _DuplicateGroupCard(
                               group: group,
@@ -230,15 +204,10 @@ class _DuplicateGroupCard extends StatelessWidget {
                 ),
               ),
               Text(
-                '每份 ${formatBytes(group.sizeBytes)}',
+                '${formatBytes(group.sizeBytes)} / 份',
                 style: TextStyle(fontSize: 11.5, color: colors.mutedForeground),
               ),
             ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '${group.items.length} 个目录入口指向同一份存储',
-            style: TextStyle(fontSize: 11.5, color: colors.mutedForeground),
           ),
           const SizedBox(height: 8),
           for (final item in group.items)

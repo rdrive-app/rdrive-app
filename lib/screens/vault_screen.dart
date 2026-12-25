@@ -187,7 +187,7 @@ class _VaultScreenState extends State<VaultScreen> {
           _crumbs.clear();
           _nodes.clear();
         });
-        showRDriveToast(context, '私密空间已锁定，请重新输入访问密码', error: true);
+        showRDriveToast(context, '私密空间已锁定', error: true);
         return;
       }
       showRDriveToast(context, error.message, error: true);
@@ -693,9 +693,7 @@ class _VaultScreenState extends State<VaultScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      isSetup
-                          ? '设置一个独立于登录密码的访问密码。私密文件不会出现在普通分类、搜索、回收站和同步中。'
-                          : '输入独立的私密空间密码以继续。此密码与登录密码分开保存。',
+                      isSetup ? '设置独立访问密码，仅用于进入私密空间。' : '输入访问密码',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 13,
@@ -757,7 +755,7 @@ class _VaultScreenState extends State<VaultScreen> {
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          'Argon2id 哈希 · 解锁凭据 30 分钟有效',
+                          '解锁后 30 分钟内有效',
                           style: TextStyle(
                             fontSize: 11,
                             color: colors.mutedForeground,
@@ -1038,8 +1036,7 @@ class _VaultScreenState extends State<VaultScreen> {
               icon: _trashMode
                   ? PhosphorIconsRegular.trash
                   : PhosphorIconsRegular.lock,
-              title: _trashMode ? '私密回收站是空的' : '这里还没有私密文件',
-              message: _trashMode ? null : '使用上方上传按钮添加文件。私密内容不会出现在普通空间中。',
+              title: _trashMode ? '回收站为空' : '私密空间为空',
             ),
           ],
         ),

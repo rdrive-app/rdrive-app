@@ -141,7 +141,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
         return;
       }
       if (error.isUnauthorized && widget.vault) {
-        showRDriveToast(context, '私密空间访问凭据已失效，请重新解锁', error: true);
+        showRDriveToast(context, '私密空间已锁定，请重新解锁', error: true);
         return;
       }
       showRDriveToast(context, error.message, error: true);
@@ -285,7 +285,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
   Future<void> _share() async {
     final origin = SystemShareService.originOf(context);
     if (widget.vault) {
-      showRDriveToast(context, '私密空间内容不支持创建公开分享链接');
+      showRDriveToast(context, '私密内容不支持公开分享');
       return;
     }
     if (!widget.offlineOnly) {
@@ -318,7 +318,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
       final confirmed = await showConfirmDialog(
         context,
         title: '移除离线缓存',
-        message: '仅删除本机缓存，不会影响云盘中的原文件。',
+        message: '仅移除本机离线缓存。',
         confirmLabel: '移除',
         destructive: true,
       );
@@ -340,7 +340,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
       final confirmed = await showConfirmDialog(
         context,
         title: '移入私密回收站',
-        message: '确定将「${_node.name}」移入私密回收站吗？',
+        message: '「${_node.name}」将移入私密回收站。',
         confirmLabel: '移入回收站',
         destructive: true,
       );
@@ -363,8 +363,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
       context,
       title: '移入回收站',
       message: isLive
-          ? '确定将「${_node.name}」及实况动态视频移入回收站吗？之后可在 Web 端恢复。'
-          : '确定将「${_node.name}」移入回收站吗？之后可在 Web 端恢复。',
+          ? '「${_node.name}」及动态视频将移入回收站，可在 Web 端恢复。'
+          : '「${_node.name}」将移入回收站，可在 Web 端恢复。',
       confirmLabel: '移入回收站',
       destructive: true,
     );
@@ -509,7 +509,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
             icon: PhosphorIconsRegular.cloudCheck,
             color: colors.success,
             tooltip: '已离线缓存',
-            onPressed: () => showRDriveToast(context, '该文件已离线缓存，可离线查看'),
+            onPressed: () => showRDriveToast(context, '已离线缓存'),
           );
         }
         final task = _controller.transfers.taskForNode(
@@ -1003,7 +1003,7 @@ class _ImageSurfaceState extends State<_ImageSurface> {
           });
           return Center(child: RDriveSpinner(size: 24, color: colors.primary));
         }
-        return const _PreviewError(message: '图片加载失败，可先离线保存后重试');
+        return const _PreviewError(message: '图片加载失败');
       },
     );
   }
@@ -1119,10 +1119,7 @@ class _LivePhotoPreviewState extends State<_LivePhotoPreview> {
     if (!mounted) return;
     if (fromHold && !_holding) return;
     if (controller == null) {
-      showRDriveToast(
-        context,
-        _canLoadMotion ? '实况动态暂不可用，已显示静态照片' : '实况动态正在生成，请稍后再试',
-      );
+      showRDriveToast(context, _canLoadMotion ? '动态暂不可用，已显示静态照片' : '动态生成中');
       return;
     }
     await controller.seekTo(Duration.zero);
@@ -1756,7 +1753,7 @@ class _UnsupportedPreview extends StatelessWidget {
               RDriveFileIcon(name: node.name, size: 64, iconSize: 30),
               const SizedBox(height: 16),
               Text(
-                '暂不支持在线预览此类型',
+                '暂不支持预览',
                 style: TextStyle(
                   fontSize: 15.5,
                   fontWeight: FontWeight.w600,
@@ -1765,7 +1762,7 @@ class _UnsupportedPreview extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                '${_typeSummary(node.name, category)}${node.sizeBytes > 0 ? ' · ${formatBytes(node.sizeBytes)}' : ''}\n可以先保存到离线缓存，再用其他应用打开',
+                '${_typeSummary(node.name, category)}${node.sizeBytes > 0 ? ' · ${formatBytes(node.sizeBytes)}' : ''}\n离线保存后可用其他应用打开',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 12.5,

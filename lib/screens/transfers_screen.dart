@@ -46,7 +46,6 @@ class _TransfersScreenState extends State<TransfersScreen> {
           children: [
             RDriveTopBar(
               title: '传输',
-              subtitle: _segment == 0 ? '上传与下载队列 · 断点续传' : '离线缓存 · 无网络也可查看',
               actions: [
                 if (_segment == 0 && completed.isNotEmpty)
                   RDriveIconButton(
@@ -77,7 +76,6 @@ class _TransfersScreenState extends State<TransfersScreen> {
                       ? const RDriveEmptyState(
                           icon: PhosphorIconsRegular.arrowsDownUp,
                           title: '暂无传输任务',
-                          message: '上传文件或下载云端内容时，任务会出现在这里，支持断点续传与同名冲突处理',
                         )
                       : ListView(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
@@ -264,9 +262,7 @@ class _TransferCard extends StatelessWidget {
                   if (task.suggestedName != null) ...[
                     const SizedBox(height: 4),
                     Text(
-                      task.contentDuplicate
-                          ? '当前目录已有同名项，引用后新文件将命名为「${task.suggestedName}」'
-                          : '保留两者时，新文件将命名为「${task.suggestedName}」',
+                      '将命名为「${task.suggestedName}」',
                       style: TextStyle(
                         fontSize: 11.5,
                         color: colors.mutedForeground,
@@ -276,7 +272,7 @@ class _TransferCard extends StatelessWidget {
                   ] else if (task.contentDuplicate) ...[
                     const SizedBox(height: 4),
                     Text(
-                      '引用只会在当前目录增加入口，不会重复上传或占用额外空间',
+                      '仅新增入口，不重复占用空间',
                       style: TextStyle(
                         fontSize: 11.5,
                         color: colors.mutedForeground,

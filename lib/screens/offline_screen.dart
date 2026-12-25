@@ -85,7 +85,7 @@ class _OfflineScreenState extends State<OfflineScreen> {
     final confirmed = await showConfirmDialog(
       context,
       title: '清空离线缓存',
-      message: '将删除本机已缓存的 ${_files.length} 个文件，不会影响云盘中的原文件。',
+      message: '将清空 ${_files.length} 个离线文件，云端文件不受影响。',
       confirmLabel: '清空',
       destructive: true,
     );
@@ -132,22 +132,20 @@ class _OfflineScreenState extends State<OfflineScreen> {
     if (widget.embedded) {
       return Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 10, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _files.isEmpty
-                        ? '离线保存的文件会缓存在本机'
-                        : '已缓存 ${_files.length} 个文件 · ${formatBytes(totalBytes)}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: colors.mutedForeground,
+          if (_files.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 10, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '已缓存 ${_files.length} 个文件 · ${formatBytes(totalBytes)}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.mutedForeground,
+                      ),
                     ),
                   ),
-                ),
-                if (_files.isNotEmpty)
                   RDriveIconButton(
                     icon: PhosphorIconsRegular.trash,
                     tooltip: '清空离线缓存',
@@ -156,9 +154,9 @@ class _OfflineScreenState extends State<OfflineScreen> {
                     color: colors.mutedForeground,
                     onPressed: _clearAll,
                   ),
-              ],
+                ],
+              ),
             ),
-          ),
           Expanded(child: body),
         ],
       );
@@ -196,7 +194,7 @@ class _OfflineScreenState extends State<OfflineScreen> {
         ? const RDriveEmptyState(
             icon: PhosphorIconsRegular.cloudArrowDown,
             title: '还没有离线文件',
-            message: '在文件预览页点击「离线保存」，下载完成后即可在无网络时查看',
+            message: '预览文件时可选择「离线保存」',
           )
         : RefreshIndicator(
             onRefresh: _load,

@@ -154,43 +154,7 @@ class _SyncAlbumsScreenState extends State<SyncAlbumsScreen> {
                     onChanged: (index) => unawaited(_setMode(index)),
                   ),
                   const SizedBox(height: 12),
-                  RDriveCard(
-                    padding: const EdgeInsets.all(12),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: colors.secondary,
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(
-                            PhosphorIconsRegular.images,
-                            size: 16,
-                            color: colors.mutedForeground,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            selectedMode
-                                ? '只扫描并备份勾选的系统相册。取消某个相册不会删除云端已有文件。'
-                                : '扫描本机全部照片与视频，并按照片、视频开关筛选。',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              height: 1.45,
-                              color: colors.mutedForeground,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                   if (selectedMode && _selected.isEmpty) ...[
-                    const SizedBox(height: 10),
                     RDriveCard(
                       padding: const EdgeInsets.all(12),
                       borderColor: colors.destructive.withValues(alpha: 0.35),
@@ -204,7 +168,7 @@ class _SyncAlbumsScreenState extends State<SyncAlbumsScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '尚未选择相册，自动备份不会上传任何内容。',
+                              '未选择相册，不会自动备份',
                               style: TextStyle(
                                 fontSize: 12.5,
                                 color: colors.foreground,
@@ -218,7 +182,7 @@ class _SyncAlbumsScreenState extends State<SyncAlbumsScreen> {
                   if (selectedMode && missingCount > 0) ...[
                     const SizedBox(height: 10),
                     Text(
-                      '另有 $missingCount 个已选相册当前不可用，可能已被系统移除。',
+                      '$missingCount 个已选相册不可用',
                       style: TextStyle(
                         fontSize: 12,
                         color: colors.mutedForeground,
@@ -285,7 +249,6 @@ class _SyncAlbumsScreenState extends State<SyncAlbumsScreen> {
                     const RDriveEmptyState(
                       icon: PhosphorIconsRegular.images,
                       title: '没有系统相册',
-                      message: '当前设备上没有可同步的相册。',
                     )
                   else if (selectedMode)
                     for (final album in _albums)
@@ -406,7 +369,7 @@ class _AlbumRow extends StatelessWidget {
                   builder: (context, snapshot) {
                     final value = snapshot.data;
                     final detail = value == null
-                        ? '${album.assetCount} 项 · 正在统计备份状态'
+                        ? '${album.assetCount} 项 · 统计中…'
                         : '${value.total} 项 · 已备份 ${value.backedUp} · 待备份 ${value.pending}';
                     return Text(
                       detail,
@@ -428,7 +391,9 @@ class _AlbumRow extends StatelessWidget {
             width: 22,
             height: 22,
             decoration: BoxDecoration(
-              color: selected ? colors.primary : Colors.transparent,
+              color: selected
+                  ? colors.primary
+                  : colors.primary.withValues(alpha: 0),
               borderRadius: BorderRadius.circular(7),
               border: Border.all(
                 color: selected

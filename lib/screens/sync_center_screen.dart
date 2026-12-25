@@ -136,7 +136,6 @@ class _SyncCenterScreenState extends State<SyncCenterScreen> {
                 ]),
                 builder: (context, _) {
                   final backup = _controller.backup;
-                  final prefs = backup.preferences;
                   final failedCount = _groups.fold<int>(
                     0,
                     (sum, group) => sum + group.jobs.length,
@@ -159,7 +158,7 @@ class _SyncCenterScreenState extends State<SyncCenterScreen> {
                           onBackupNow: backup.running ? null : _backupNow,
                         ),
                         const SizedBox(height: 20),
-                        const RDriveSectionTitle('远端一致性'),
+                        const RDriveSectionTitle('云端对账'),
                         RDriveCard(
                           padding: const EdgeInsets.all(14),
                           child: Column(
@@ -176,9 +175,9 @@ class _SyncCenterScreenState extends State<SyncCenterScreen> {
                                   Expanded(
                                     child: Text(
                                       backup.reconciling
-                                          ? '正在核对云端文件状态…'
+                                          ? '正在核对…'
                                           : backup.lastReconcileAt == null
-                                          ? '尚未完成远端对账'
+                                          ? '尚未对账'
                                           : '上次对账 ${_formatRelative(backup.lastReconcileAt!)}',
                                       style: TextStyle(
                                         fontSize: 13,
@@ -198,22 +197,13 @@ class _SyncCenterScreenState extends State<SyncCenterScreen> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 10),
-                              Text(
-                                '下载或恢复云端内容后，会重新标记为待备份；云端已删除的内容会显示为“云端缺失”。',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  height: 1.45,
-                                  color: colors.mutedForeground,
-                                ),
-                              ),
                             ],
                           ),
                         ),
                         const SizedBox(height: 20),
                         Row(
                           children: [
-                            const Expanded(child: RDriveSectionTitle('失败与待处理')),
+                            const Expanded(child: RDriveSectionTitle('待处理')),
                             if (failedCount > 0)
                               TextButton(
                                 onPressed: () => _retry(null),
@@ -241,7 +231,7 @@ class _SyncCenterScreenState extends State<SyncCenterScreen> {
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
-                                  '暂无需处理的同步任务',
+                                  '暂无待处理项',
                                   style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
@@ -259,17 +249,6 @@ class _SyncCenterScreenState extends State<SyncCenterScreen> {
                             ),
                             const SizedBox(height: 10),
                           ],
-                        if (!prefs.autoBackupEnabled) ...[
-                          const SizedBox(height: 10),
-                          Text(
-                            '自动备份当前关闭。可前往“设置 → 相册备份”开启后台定时同步。',
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 1.45,
-                              color: colors.mutedForeground,
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   );
@@ -310,10 +289,10 @@ class _SyncHeroCard extends StatelessWidget {
     final subtitle = backup.running
         ? '正在处理 ${backup.done} / ${backup.total}'
         : paused
-        ? '自动备份已暂停，后台任务不会启动'
+        ? '已暂停'
         : !prefs.autoBackupEnabled
-        ? '自动备份未开启'
-        : backup.gateMessage ?? '后台任务将在满足条件时自动运行';
+        ? null
+        : backup.gateMessage;
     return RDriveCard(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -343,26 +322,28 @@ class _SyncHeroCard extends StatelessWidget {
                   children: [
                     Text(
                       backup.running
-                          ? '正在同步相册'
+                          ? '正在备份相册'
                           : paused
                           ? '自动备份已暂停'
                           : prefs.autoBackupEnabled
-                          ? '后台同步已启用'
-                          : '自动备份未启用',
+                          ? '自动备份已开启'
+                          : '自动备份未开启',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
                         color: colors.foreground,
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      subtitle,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: colors.mutedForeground,
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.mutedForeground,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -377,7 +358,7 @@ class _SyncHeroCard extends StatelessWidget {
             children: [
               Expanded(
                 child: RDriveButton(
-                  label: paused ? '继续自动备份' : '暂停本批次',
+                  label: paused ? '继续' : '暂停',
                   icon: paused
                       ? PhosphorIconsRegular.play
                       : PhosphorIconsRegular.pause,
@@ -477,7 +458,7 @@ class _FailureGroupCard extends StatelessWidget {
             ),
           Align(
             alignment: Alignment.centerRight,
-            child: TextButton(onPressed: onRetry, child: const Text('重试此分组')),
+            child: TextButton(onPressed: onRetry, child: const Text('重试')),
           ),
         ],
       ),

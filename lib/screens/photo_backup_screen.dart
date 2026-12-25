@@ -656,7 +656,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                       .map(
                         (filter) => Padding(
                           padding: const EdgeInsets.only(right: 7),
-                          child: _FilterChip(
+                          child: RDriveFilterChip(
                             label: _filterLabel(filter),
                             selected: _filter == filter,
                             onTap: () => setState(() => _filter = filter),
@@ -792,8 +792,8 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
               hasScrollBody: false,
               child: RDriveEmptyState(
                 icon: PhosphorIconsRegular.images,
-                title: _assets.isEmpty ? '相册里还没有内容' : '没有符合条件的内容',
-                message: _assets.isEmpty ? '没有找到照片或视频' : '换一个筛选条件试试',
+                title: _assets.isEmpty ? '相册为空' : '没有匹配内容',
+                message: _assets.isEmpty ? null : '试试其他筛选',
                 action: RDriveButton(
                   label: '重新加载',
                   icon: PhosphorIconsRegular.arrowClockwise,
@@ -861,8 +861,8 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
               hasScrollBody: false,
               child: RDriveEmptyState(
                 icon: PhosphorIconsRegular.images,
-                title: '云端还没有媒体',
-                message: '从本机相册备份后，照片和视频会出现在这里',
+                title: '云端暂无媒体',
+                message: '备份后会显示在这里',
               ),
             )
           else
@@ -1030,10 +1030,8 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
         children: [
           RDriveEmptyState(
             icon: PhosphorIconsRegular.images,
-            title: denied ? '需要访问你的相册' : '备份手机相册',
-            message: denied
-                ? '授权后，RDrive 只会读取你主动选择备份的照片和视频，并把它们保存到「我的空间 / 手机相册」。'
-                : '把手机里的照片和视频安全备份到你的 RDrive。只有在你点击备份时，才会读取并上传所选内容。',
+            title: denied ? '需要相册权限' : '备份手机相册',
+            message: '授权后即可备份照片和视频',
             action: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1491,7 +1489,7 @@ class _SelectionActionBar extends StatelessWidget {
                     ),
                     if (actionableCount < selectedCount)
                       Text(
-                        '${selectedCount - actionableCount} 项已备份，将自动跳过',
+                        '${selectedCount - actionableCount} 项已备份，将跳过',
                         style: TextStyle(
                           fontSize: 10.5,
                           color: colors.mutedForeground,
@@ -1586,51 +1584,6 @@ class _LimitedAccessBanner extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _FilterChip extends StatelessWidget {
-  const _FilterChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = RDriveColors.of(context);
-    return RDrivePressable(
-      onTap: onTap,
-      scaleOnPress: 0.96,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        height: 30,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? colors.foreground : colors.card,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: selected
-                ? colors.foreground
-                : colors.border.withValues(alpha: 0.85),
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? colors.background : colors.mutedForeground,
-            height: 1.2,
-          ),
-        ),
       ),
     );
   }

@@ -155,14 +155,7 @@ Future<void> showSettingsSheet(BuildContext context, AppController controller) {
                   vertical: 4,
                 ),
                 child: Column(
-                  children: [
-                    _InfoRow(label: '客户端版本', value: '0.1.0 · 第一版'),
-                    Divider(
-                      height: 1,
-                      color: colors.border.withValues(alpha: 0.7),
-                    ),
-                    _InfoRow(label: '离线能力', value: '缓存浏览 · 下载预览'),
-                  ],
+                  children: [_InfoRow(label: '版本', value: '0.2.0')],
                 ),
               ),
               const SizedBox(height: 22),
@@ -175,7 +168,7 @@ Future<void> showSettingsSheet(BuildContext context, AppController controller) {
                   final confirmed = await showConfirmDialog(
                     sheetContext,
                     title: '退出登录',
-                    message: '退出后将停止正在进行的传输，离线缓存仍会保留在本机。',
+                    message: '正在进行的传输将停止，离线缓存会保留。',
                     confirmLabel: '退出登录',
                     destructive: true,
                   );

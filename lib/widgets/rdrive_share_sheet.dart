@@ -152,7 +152,7 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
         const SizedBox(height: 7),
         RDriveTextField(
           controller: _passwordController,
-          hintText: '留空则无需密码',
+          hintText: '无需密码',
           prefixIcon: PhosphorIconsRegular.lock,
           obscureText: _obscurePassword,
           textInputAction: TextInputAction.next,
@@ -199,38 +199,6 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
               '次',
               style: TextStyle(fontSize: 12, color: colors.mutedForeground),
             ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-          decoration: BoxDecoration(
-            color: colors.muted.withValues(alpha: 0.62),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Icon(
-                  PhosphorIconsRegular.lock,
-                  size: 14,
-                  color: colors.mutedForeground,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '密码不会出现在链接中；访问者解锁后可预览或下载。',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    height: 1.45,
-                    color: colors.mutedForeground,
-                  ),
-                ),
-              ),
-            ],
           ),
         ),
         const SizedBox(height: 20),

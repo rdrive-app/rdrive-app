@@ -184,8 +184,8 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
       context,
       title: '删除本机文件',
       message:
-          '将从本机相册永久删除$subject，此操作无法撤销。'
-          '${backedUp ? '云端备份不受影响。' : ''}',
+          '将从本机永久删除$subject，无法恢复。'
+          '${backedUp ? '云端备份保留。' : ''}',
       confirmLabel: '删除',
       destructive: true,
     );
