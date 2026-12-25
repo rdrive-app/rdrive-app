@@ -1,0 +1,1301 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:battery_plus/battery_plus.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:photo_manager/photo_manager.dart';
+
+import '../data/api_client.dart';
+import '../data/backup_preferences.dart';
+import '../data/local_database.dart';
+import '../data/models.dart';
+import '../data/repositories.dart';
+import '../services/background_backup.dart';
+import '../utils/media_grouping.dart';
+import '../widgets/rdrive_file_icon.dart';
+import 'transfer_controller.dart';
+
+enum BackupGateStatus {
+  disabled,
+  waitingPermission,
+  waitingWifi,
+  waitingCharging,
+  waitingWifiAndCharging,
+  ready,
+}
+
+enum BackupFailureCategory {
+  network,
+  authorization,
+  storage,
+  source,
+  conflict,
+  livePhoto,
+  other,
+}
+
+extension BackupFailureCategoryLabel on BackupFailureCategory {
+  String get label => switch (this) {
+    BackupFailureCategory.network => '网络连接',
+    BackupFailureCategory.authorization => '登录与权限',
+    BackupFailureCategory.storage => '云端空间',
+    BackupFailureCategory.source => '本机文件',
+    BackupFailureCategory.conflict => '云端冲突',
+    BackupFailureCategory.livePhoto => '实况照片',
+    BackupFailureCategory.other => '其他错误',
+  };
+}
+
+class BackupFailureGroup {
+  const BackupFailureGroup({required this.category, required this.jobs});
+
+  final BackupFailureCategory category;
+  final List<BackupJobRecord> jobs;
+}
+
+BackupFailureCategory classifyBackupFailure(String? error) {
+  final value = (error ?? '').toLowerCase();
+  if (value.contains('network') ||
+      value.contains('socket') ||
+      value.contains('timeout') ||
+      value.contains('网络') ||
+      value.contains('超时')) {
+    return BackupFailureCategory.network;
+  }
+  if (value.contains('unauthorized') ||
+      value.contains('401') ||
+      value.contains('403') ||
+      value.contains('登录') ||
+      value.contains('权限')) {
+    return BackupFailureCategory.authorization;
+  }
+  if (value.contains('quota') ||
+      value.contains('507') ||
+      value.contains('空间不足') ||
+      value.contains('配额')) {
+    return BackupFailureCategory.storage;
+  }
+  if (value.contains('源文件') ||
+      value.contains('本机媒体') ||
+      value.contains('missing_file') ||
+      value.contains('changed_file')) {
+    return BackupFailureCategory.source;
+  }
+  if (value.contains('冲突') ||
+      value.contains('conflict') ||
+      value.contains('同名')) {
+    return BackupFailureCategory.conflict;
+  }
+  if (value.contains('实况') || value.contains('live photo')) {
+    return BackupFailureCategory.livePhoto;
+  }
+  return BackupFailureCategory.other;
+}
+
+class BackupGate {
+  const BackupGate(this.status, [this.message]);
+
+  final BackupGateStatus status;
+  final String? message;
+
+  bool get isReady => status == BackupGateStatus.ready;
+}
+
+class BackupRunResult {
+  const BackupRunResult({
+    required this.succeeded,
+    required this.failed,
+    required this.skipped,
+    this.message,
+  });
+
+  final int succeeded;
+  final int failed;
+  final int skipped;
+  final String? message;
+
+  bool get hasChanges => succeeded > 0 || failed > 0;
+}
+
+Duration backupRetryDelay(int attempt) {
+  const delays = [
+    Duration(seconds: 15),
+    Duration(minutes: 1),
+    Duration(minutes: 5),
+    Duration(minutes: 30),
+    Duration(hours: 2),
+  ];
+  final index = (attempt - 1).clamp(0, delays.length - 1);
+  return delays[index];
+}
+
+class _AlbumRef {
+  const _AlbumRef(this.id, this.name);
+
+  final String id;
+  final String name;
+}
+
+class _BackupCandidate {
+  _BackupCandidate(
+    this.asset, {
+    _AlbumRef? album,
+    List<_AlbumRef> albums = const [],
+  }) : albums = _dedupeAlbums(album == null ? albums : [album, ...albums]);
+
+  final AssetEntity asset;
+  final List<_AlbumRef> albums;
+
+  _AlbumRef? get album => albums.isEmpty ? null : albums.first;
+}
+
+List<_AlbumRef> _dedupeAlbums(Iterable<_AlbumRef> values) {
+  final seen = <String>{};
+  final result = <_AlbumRef>[];
+  for (final value in values) {
+    if (seen.add(value.id)) result.add(value);
+  }
+  return result;
+}
+
+class _CandidateCollection {
+  const _CandidateCollection(this.candidates, {this.message});
+
+  final List<_BackupCandidate> candidates;
+  final String? message;
+}
+
+class BackupController extends ChangeNotifier {
+  BackupController({
+    required this.photos,
+    required this.files,
+    required this.transfers,
+    required this.db,
+    required this.preferencesStore,
+  });
+
+  final PhotoRepository photos;
+  final FileRepository files;
+  final TransferController transfers;
+  final LocalDatabase db;
+  final BackupPreferencesStore preferencesStore;
+  final BackgroundBackupScheduler _background = BackgroundBackupScheduler();
+  final BackupHealthStore _healthStore = BackupHealthStore();
+
+  BackupPreferences preferences = const BackupPreferences();
+  Set<String> selectedAlbumIds = {};
+  BackupJobSummary jobSummary = const BackupJobSummary();
+  bool _running = false;
+  bool _monitoring = false;
+  bool _disposed = false;
+  int _done = 0;
+  int _total = 0;
+  int _revision = 0;
+  String? _gateMessage;
+  String? _lastMessage;
+  DateTime? lastReconcileAt;
+  DateTime? lastScanAt;
+  DateTime? lastSuccessAt;
+  int lastSuccessCount = 0;
+  bool _reconciling = false;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
+  StreamSubscription<BatteryState>? _batterySubscription;
+  Timer? _retryTimer;
+  VoidCallback? onUnauthorized;
+
+  bool get running => _running;
+  bool get reconciling => _reconciling;
+  int get done => _done;
+  int get total => _total;
+  int get revision => _revision;
+  String? get gateMessage => _gateMessage;
+  String? get lastMessage => _lastMessage;
+  double get progress => _total == 0 ? 0 : (_done / _total).clamp(0, 1);
+
+  Future<void> load() async {
+    preferences = await preferencesStore.load();
+    final health = await _healthStore.load();
+    lastScanAt = health.$1;
+    lastSuccessAt = health.$2;
+    lastSuccessCount = health.$3;
+    try {
+      selectedAlbumIds = await db.selectedAlbumIds();
+    } catch (_) {
+      selectedAlbumIds = {};
+    }
+    try {
+      await db.resetRunningBackupJobs();
+      jobSummary = await db.backupJobSummary();
+    } catch (_) {
+      jobSummary = const BackupJobSummary();
+    }
+    unawaited(_background.sync(preferences));
+    notifyListeners();
+  }
+
+  Future<void> updatePreferences(BackupPreferences value) async {
+    preferences = value;
+    notifyListeners();
+    await preferencesStore.save(value);
+    await _background.sync(value);
+    if (value.autoBackupEnabled && !value.backupPaused) {
+      unawaited(maybeAutoBackup());
+    } else {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _gateMessage = null;
+      if (value.backupPaused) {
+        await transfers.pauseOrigin(TransferOrigin.backup);
+      }
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateSelectedAlbums(
+    Set<String> ids,
+    Iterable<PhotoAlbum> albums,
+  ) async {
+    selectedAlbumIds = Set<String>.of(ids);
+    await db.saveSourceAlbums(
+      albums
+          .map(
+            (album) => SourceAlbumEntry(
+              id: album.id,
+              name: album.name,
+              assetCount: album.assetCount,
+            ),
+          )
+          .toList(growable: false),
+      selectedAlbumIds,
+    );
+    notifyListeners();
+  }
+
+  Future<void> _refreshJobSummary() async {
+    try {
+      jobSummary = await db.backupJobSummary();
+    } catch (_) {
+      // Keep the last visible summary when the database is unavailable.
+    }
+  }
+
+  Future<void> _scheduleRetry() async {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    if (_disposed ||
+        !_monitoring ||
+        !preferences.autoBackupEnabled ||
+        preferences.backupPaused) {
+      return;
+    }
+    try {
+      final next = await db.nextBackupJobRetryAt();
+      if (_disposed || next == null) return;
+      final remaining = next - DateTime.now().millisecondsSinceEpoch;
+      final wait = Duration(
+        milliseconds: remaining.clamp(1000, 24 * 60 * 60 * 1000),
+      );
+      _retryTimer = Timer(wait, () {
+        if (!_disposed) unawaited(maybeAutoBackup());
+      });
+    } catch (_) {
+      // Foreground triggers still retry automatic backup.
+    }
+  }
+
+  void startMonitoring() {
+    if (_monitoring) return;
+    _monitoring = true;
+    try {
+      _connectivitySubscription = Connectivity().onConnectivityChanged.listen(
+        (_) => unawaited(maybeAutoBackup()),
+        onError: (_) {},
+      );
+      _batterySubscription = Battery().onBatteryStateChanged.listen(
+        (_) => unawaited(maybeAutoBackup()),
+        onError: (_) {},
+      );
+    } catch (_) {
+      // Foreground triggers still retry automatic backup.
+    }
+  }
+
+  Future<BackupGate> checkGate() async {
+    if (!preferences.autoBackupEnabled) {
+      return const BackupGate(BackupGateStatus.disabled);
+    }
+    final permission = await photos.currentPermission();
+    if (!permission.hasAccess) {
+      return const BackupGate(BackupGateStatus.waitingPermission, '等待相册访问权限');
+    }
+
+    var waitingWifi = false;
+    var waitingCharging = false;
+    if (preferences.wifiOnly) {
+      try {
+        final connectivity = await Connectivity().checkConnectivity();
+        waitingWifi = !connectivity.contains(ConnectivityResult.wifi);
+      } catch (_) {
+        waitingWifi = true;
+      }
+    }
+    if (preferences.chargingOnly) {
+      try {
+        final state = await Battery().batteryState;
+        waitingCharging =
+            state != BatteryState.charging && state != BatteryState.full;
+      } catch (_) {
+        waitingCharging = true;
+      }
+    }
+
+    if (waitingWifi && waitingCharging) {
+      return const BackupGate(
+        BackupGateStatus.waitingWifiAndCharging,
+        '等待连接 Wi-Fi 并接通电源',
+      );
+    }
+    if (waitingWifi) {
+      return const BackupGate(BackupGateStatus.waitingWifi, '等待连接 Wi-Fi');
+    }
+    if (waitingCharging) {
+      return const BackupGate(BackupGateStatus.waitingCharging, '等待接通电源');
+    }
+    return const BackupGate(BackupGateStatus.ready);
+  }
+
+  Future<void> maybeAutoBackup() async {
+    if (!preferences.autoBackupEnabled ||
+        preferences.backupPaused ||
+        _running) {
+      return;
+    }
+    final gate = await checkGate();
+    _gateMessage = gate.message;
+    notifyListeners();
+    if (!gate.isReady) return;
+    await backupPending(automatic: true);
+  }
+
+  Future<BackupRunResult> backupPending({bool automatic = false}) async {
+    if (automatic && preferences.backupPaused) {
+      return const BackupRunResult(
+        succeeded: 0,
+        failed: 0,
+        skipped: 0,
+        message: '自动备份已暂停',
+      );
+    }
+    if (_running) {
+      return const BackupRunResult(
+        succeeded: 0,
+        failed: 0,
+        skipped: 0,
+        message: '备份正在进行中',
+      );
+    }
+    final permission = await photos.currentPermission();
+    if (!permission.hasAccess) {
+      const message = '请先允许访问相册';
+      _lastMessage = message;
+      notifyListeners();
+      return const BackupRunResult(
+        succeeded: 0,
+        failed: 0,
+        skipped: 0,
+        message: message,
+      );
+    }
+
+    final collection = await _collectPending();
+    lastScanAt = DateTime.now();
+    await _healthStore.save(
+      lastScanAt: lastScanAt,
+      lastSuccessAt: lastSuccessAt,
+      lastSuccessCount: lastSuccessCount,
+    );
+    if (collection.candidates.isEmpty && collection.message != null) {
+      _lastMessage = collection.message;
+      notifyListeners();
+      return BackupRunResult(
+        succeeded: 0,
+        failed: 0,
+        skipped: 0,
+        message: collection.message,
+      );
+    }
+
+    for (final candidate in collection.candidates) {
+      await db.enqueueBackupJob(
+        assetId: candidate.asset.id,
+        albumId: candidate.album?.id,
+        albumName: candidate.album?.name,
+        targets: candidate.albums
+            .map(
+              (album) =>
+                  BackupTargetEntry(albumId: album.id, albumName: album.name),
+            )
+            .toList(growable: false),
+        reset: !automatic,
+      );
+    }
+
+    final due = await db.dueBackupJobs(
+      now: DateTime.now().millisecondsSinceEpoch,
+    );
+    final runnable = <_BackupCandidate>[];
+    for (final job in due) {
+      if (preferences.syncScope == BackupSyncScope.selectedAlbums &&
+          (job.albumId == null || !selectedAlbumIds.contains(job.albumId))) {
+        continue;
+      }
+      final asset = await AssetEntity.fromId(job.assetId);
+      if (asset == null) {
+        final attempt = job.attempt + 1;
+        await db.markBackupJobFailed(
+          job.assetId,
+          attempt: attempt,
+          error: '本机媒体已不存在',
+          nextRetryAt: null,
+          permanent: true,
+        );
+        await db.markPhotoBackupFailed(job.assetId, error: '本机媒体已不存在');
+        continue;
+      }
+      if (asset.type == AssetType.image && !preferences.includePhotos) continue;
+      if (asset.type == AssetType.video && !preferences.includeVideos) continue;
+      final storedTargets = await db.backupTargets(job.assetId);
+      final storedAlbums = storedTargets
+          .map((target) => _AlbumRef(target.albumId, target.albumName))
+          .toList();
+      if (job.albumId != null) {
+        storedAlbums.sort((left, right) {
+          if (left.id == job.albumId) return -1;
+          if (right.id == job.albumId) return 1;
+          return 0;
+        });
+      }
+      runnable.add(
+        _BackupCandidate(
+          asset,
+          albums: storedAlbums.isNotEmpty
+              ? storedAlbums
+              : job.albumId != null && job.albumName != null
+              ? [_AlbumRef(job.albumId!, job.albumName!)]
+              : const [],
+        ),
+      );
+    }
+    final resolved = await _withAlbumOwners(runnable);
+    if (resolved.isEmpty) {
+      await _refreshJobSummary();
+      final message = jobSummary.failed > 0
+          ? '有 ${jobSummary.failed} 项备份等待重试或需处理'
+          : '没有待备份的内容';
+      _lastMessage = message;
+      notifyListeners();
+      unawaited(_scheduleRetry());
+      return BackupRunResult(
+        succeeded: 0,
+        failed: 0,
+        skipped: collection.candidates.length,
+        message: message,
+      );
+    }
+    return _runCandidates(resolved, automatic: automatic);
+  }
+
+  Future<void> pauseAutomatic() {
+    return updatePreferences(preferences.copyWith(backupPaused: true));
+  }
+
+  Future<void> resumeAutomatic() async {
+    await updatePreferences(preferences.copyWith(backupPaused: false));
+    await transfers.resumeOrigin(TransferOrigin.backup);
+    unawaited(maybeAutoBackup());
+  }
+
+  Future<List<BackupFailureGroup>> failureGroups() async {
+    final jobs = await db.backupJobs();
+    final grouped = <BackupFailureCategory, List<BackupJobRecord>>{};
+    for (final job in jobs) {
+      if (!job.state.startsWith('failed_')) continue;
+      final category = classifyBackupFailure(job.lastError);
+      grouped.putIfAbsent(category, () => []).add(job);
+    }
+    return [
+      for (final entry in grouped.entries)
+        BackupFailureGroup(category: entry.key, jobs: entry.value),
+    ];
+  }
+
+  Future<void> retryFailedJobs({BackupFailureCategory? category}) async {
+    final jobs = await db.backupJobs();
+    final ids = jobs
+        .where(
+          (job) =>
+              job.state.startsWith('failed_') &&
+              (category == null ||
+                  classifyBackupFailure(job.lastError) == category),
+        )
+        .map((job) => job.assetId)
+        .toList(growable: false);
+    if (ids.isEmpty) return;
+    await db.retryBackupJobs(ids);
+    await _refreshJobSummary();
+    notifyListeners();
+    if (preferences.autoBackupEnabled && !preferences.backupPaused) {
+      unawaited(maybeAutoBackup());
+    }
+  }
+
+  Future<void> reconcileNow() async {
+    if (_reconciling || transfers.api.token == null) return;
+    _reconciling = true;
+    var needsRepair = false;
+    notifyListeners();
+    try {
+      final bindings = await db.photoBackupBindings();
+      final byNode = <String, List<PhotoBackupBinding>>{};
+      for (final binding in bindings) {
+        byNode.putIfAbsent(binding.nodeId, () => []).add(binding);
+      }
+      final references = await db.readyBackupReferenceBindings();
+      final referencesByNode = <String, List<BackupReferenceBinding>>{};
+      for (final reference in references) {
+        referencesByNode.putIfAbsent(reference.nodeId, () => []).add(reference);
+      }
+      final nodeIds = {
+        ...byNode.keys,
+        ...referencesByNode.keys,
+      }.toList(growable: false);
+      final active = <String>{};
+      final missing = <String>{};
+      for (var offset = 0; offset < nodeIds.length; offset += 200) {
+        final end = (offset + 200).clamp(0, nodeIds.length);
+        final result = await transfers.api.reconcileMedia(
+          nodeIds.sublist(offset, end),
+        );
+        active.addAll(result.activeIds);
+        missing.addAll(result.missingIds);
+      }
+      for (final nodeId in active) {
+        for (final binding in byNode[nodeId] ?? const <PhotoBackupBinding>[]) {
+          if (binding.status == 'cloud_missing') {
+            await db.markPhotoVerified(binding.assetId, status: 'backed_up');
+            await db.deleteBackupJob(binding.assetId);
+          }
+        }
+      }
+      for (final nodeId in missing) {
+        for (final binding in byNode[nodeId] ?? const <PhotoBackupBinding>[]) {
+          await db.markPhotoCloudMissing(binding.assetId);
+          await db.clearBackupReferencesForAsset(binding.assetId);
+          await db.enqueueBackupJob(assetId: binding.assetId);
+        }
+      }
+      final primaryMissing = {
+        for (final nodeId in missing)
+          for (final binding in byNode[nodeId] ?? const <PhotoBackupBinding>[])
+            binding.assetId,
+      };
+      final assetsWithMissingReferences = <String>{};
+      for (final nodeId in missing) {
+        for (final reference
+            in referencesByNode[nodeId] ?? const <BackupReferenceBinding>[]) {
+          if (primaryMissing.contains(reference.assetId)) continue;
+          await db.markBackupReferenceMissing(
+            assetId: reference.assetId,
+            albumId: reference.albumId,
+            role: reference.role,
+          );
+          assetsWithMissingReferences.add(reference.assetId);
+        }
+      }
+      for (final assetId in assetsWithMissingReferences) {
+        final targets = await db.backupTargets(assetId);
+        await db.enqueueBackupJob(
+          assetId: assetId,
+          albumId: targets.isEmpty ? null : targets.first.albumId,
+          albumName: targets.isEmpty ? null : targets.first.albumName,
+          targets: targets,
+        );
+      }
+      needsRepair = missing.isNotEmpty;
+      lastReconcileAt = DateTime.now();
+      _revision++;
+    } on ApiException catch (error) {
+      if (error.isUnauthorized) onUnauthorized?.call();
+      _lastMessage = '远端对账失败：${error.message}';
+    } catch (error) {
+      _lastMessage = '远端对账失败：$error';
+    } finally {
+      _reconciling = false;
+      await _refreshJobSummary();
+      notifyListeners();
+      if (needsRepair) {
+        unawaited(maybeAutoBackup());
+      }
+    }
+  }
+
+  Future<BackupRunResult> backupAssets(
+    Iterable<AssetEntity> source, {
+    bool automatic = false,
+  }) async {
+    if (_running) {
+      return const BackupRunResult(
+        succeeded: 0,
+        failed: 0,
+        skipped: 0,
+        message: '备份正在进行中',
+      );
+    }
+    final backedUp = await photos.backedUpIds();
+    final seen = <String>{};
+    final assets = <AssetEntity>[];
+    for (final asset in source) {
+      if (backedUp.contains(asset.id) || !seen.add(asset.id)) continue;
+      assets.add(asset);
+    }
+    if (assets.isEmpty) {
+      const message = '没有待备份的内容';
+      _lastMessage = message;
+      notifyListeners();
+      return const BackupRunResult(
+        succeeded: 0,
+        failed: 0,
+        skipped: 0,
+        message: message,
+      );
+    }
+
+    var candidates = assets
+        .map((asset) => _BackupCandidate(asset))
+        .toList(growable: false);
+    candidates = await _withAlbumOwners(candidates);
+    for (final candidate in candidates) {
+      await db.enqueueBackupJob(
+        assetId: candidate.asset.id,
+        albumId: candidate.album?.id,
+        albumName: candidate.album?.name,
+        targets: candidate.albums
+            .map(
+              (album) =>
+                  BackupTargetEntry(albumId: album.id, albumName: album.name),
+            )
+            .toList(growable: false),
+        reset: true,
+      );
+    }
+    return _runCandidates(candidates, automatic: automatic);
+  }
+
+  Future<List<_BackupCandidate>> _withAlbumOwners(
+    List<_BackupCandidate> candidates,
+  ) async {
+    if (preferences.destinationMode !=
+        BackupDestinationMode.mirrorAlbumFolders) {
+      return candidates;
+    }
+    final index = await _albumIndexFor(
+      candidates
+          .where((candidate) => candidate.albums.isEmpty)
+          .map((candidate) => candidate.asset.id)
+          .toSet(),
+    );
+    return [
+      for (final candidate in candidates)
+        candidate.albums.isNotEmpty
+            ? candidate
+            : index[candidate.asset.id] == null
+            ? _BackupCandidate(
+                candidate.asset,
+                albums: const [_AlbumRef('__unfiled__', '未分类')],
+              )
+            : _BackupCandidate(
+                candidate.asset,
+                albums: index[candidate.asset.id]!
+                    .map((album) => _AlbumRef(album.id, album.name))
+                    .toList(growable: false),
+              ),
+    ];
+  }
+
+  Future<_CandidateCollection> _collectPending() async {
+    final backedUp = await photos.backedUpIds();
+    final candidates = <_BackupCandidate>[];
+    final candidateIndex = <String, int>{};
+
+    bool eligible(AssetEntity asset) {
+      if (backedUp.contains(asset.id)) return false;
+      if (asset.type == AssetType.image && !preferences.includePhotos) {
+        return false;
+      }
+      if (asset.type == AssetType.video && !preferences.includeVideos) {
+        return false;
+      }
+      return true;
+    }
+
+    if (preferences.syncScope == BackupSyncScope.selectedAlbums) {
+      if (selectedAlbumIds.isEmpty) {
+        return const _CandidateCollection([], message: '请先在设置中选择要同步的相册');
+      }
+      final albums = await photos.listAlbums(includeVideos: true);
+      final selected = albums
+          .where((album) => selectedAlbumIds.contains(album.id))
+          .toList(growable: false);
+      if (selected.isEmpty) {
+        return const _CandidateCollection([], message: '所选相册当前不可用，请重新选择');
+      }
+      for (final album in selected) {
+        var page = 0;
+        while (true) {
+          final batch = await album.path.getAssetListPaged(
+            page: page,
+            size: 500,
+          );
+          if (batch.isEmpty) break;
+          for (final asset in batch) {
+            if (!eligible(asset)) continue;
+            final ref = _AlbumRef(album.id, album.name);
+            final existingIndex = candidateIndex[asset.id];
+            if (existingIndex == null) {
+              candidateIndex[asset.id] = candidates.length;
+              candidates.add(_BackupCandidate(asset, album: ref));
+            } else {
+              final existing = candidates[existingIndex];
+              candidates[existingIndex] = _BackupCandidate(
+                asset,
+                albums: [...existing.albums, ref],
+              );
+            }
+          }
+          page++;
+          if (batch.length < 500) break;
+        }
+      }
+    } else {
+      final path = await photos.allAssetsPath(includeVideos: true);
+      if (path == null) {
+        return const _CandidateCollection([], message: '没有找到可备份的相册');
+      }
+      var page = 0;
+      while (true) {
+        final batch = await path.getAssetListPaged(page: page, size: 250);
+        if (batch.isEmpty) break;
+        for (final asset in batch) {
+          if (!eligible(asset)) continue;
+          candidateIndex[asset.id] = candidates.length;
+          candidates.add(_BackupCandidate(asset));
+        }
+        page++;
+        if (batch.length < 250) break;
+      }
+    }
+
+    if (preferences.destinationMode ==
+        BackupDestinationMode.mirrorAlbumFolders) {
+      final wanted = candidates
+          .where((candidate) => candidate.albums.isEmpty)
+          .map((candidate) => candidate.asset.id)
+          .toSet();
+      final index = await _albumIndexFor(wanted);
+      for (var i = 0; i < candidates.length; i++) {
+        final candidate = candidates[i];
+        if (candidate.albums.isNotEmpty) continue;
+        final albums = index[candidate.asset.id];
+        candidates[i] = _BackupCandidate(
+          candidate.asset,
+          albums: albums == null
+              ? const [_AlbumRef('__unfiled__', '未分类')]
+              : albums
+                    .map((album) => _AlbumRef(album.id, album.name))
+                    .toList(growable: false),
+        );
+      }
+    }
+    return _CandidateCollection(candidates);
+  }
+
+  Future<Map<String, List<PhotoAlbum>>> _albumIndexFor(
+    Set<String> wanted,
+  ) async {
+    final index = <String, List<PhotoAlbum>>{};
+    if (wanted.isEmpty) return index;
+    final albums = await photos.listAlbums(includeVideos: true);
+    for (final album in albums) {
+      var page = 0;
+      while (true) {
+        final batch = await album.path.getAssetListPaged(page: page, size: 500);
+        if (batch.isEmpty) break;
+        for (final asset in batch) {
+          if (!wanted.contains(asset.id)) continue;
+          index.putIfAbsent(asset.id, () => []).add(album);
+        }
+        page++;
+        if (batch.length < 500) break;
+      }
+    }
+    return index;
+  }
+
+  Future<BackupRunResult> _runCandidates(
+    List<_BackupCandidate> candidates, {
+    required bool automatic,
+  }) async {
+    if (candidates.isEmpty) {
+      const message = '没有待备份的内容';
+      _lastMessage = message;
+      notifyListeners();
+      return const BackupRunResult(
+        succeeded: 0,
+        failed: 0,
+        skipped: 0,
+        message: message,
+      );
+    }
+
+    _running = true;
+    _done = 0;
+    _total = candidates.length;
+    _lastMessage = automatic ? '正在自动备份' : '正在备份';
+    notifyListeners();
+
+    var succeeded = 0;
+    var failed = 0;
+    final targetCache = <String, String>{};
+    try {
+      for (final candidate in candidates) {
+        final asset = candidate.asset;
+        try {
+          await db.enqueueBackupJob(
+            assetId: asset.id,
+            albumId: candidate.album?.id,
+            albumName: candidate.album?.name,
+          );
+          await db.markBackupJobRunning(asset.id);
+          await db.markPhotoBackupQueued(asset.id);
+          final targetId = await _resolveTargetFolder(
+            candidate.album,
+            targetCache,
+          );
+          final origin = await photos.originFiles(asset);
+          if (origin == null) {
+            throw StateError('无法读取原文件');
+          }
+          final imageName = p.basename(origin.image.path);
+          final imageSize = await origin.image.length();
+          final imageMime =
+              mimeForName(imageName) ?? 'application/octet-stream';
+          final imageSha = await _fileFingerprint(
+            asset.id,
+            'media',
+            origin.image,
+          );
+          final imageTask = await transfers.enqueueUpload(
+            file: origin.image,
+            name: imageName,
+            sizeBytes: imageSize,
+            mimeType: imageMime,
+            parentId: targetId,
+            autoPolicy: 'reuse',
+            origin: TransferOrigin.backup,
+            contentSha256: imageSha,
+          );
+          String? motionTaskId;
+          String? motionName;
+          int? motionSize;
+          String? motionMime;
+          String? motionSha;
+          final motionFile = origin.motion;
+          if (motionFile != null) {
+            motionName = pairedMotionUploadName(imageName, motionFile.path);
+            motionSize = await motionFile.length();
+            motionMime = mimeForName(motionName) ?? 'video/quicktime';
+            motionSha = await _fileFingerprint(asset.id, 'motion', motionFile);
+            try {
+              final motionTask = await transfers.enqueueUpload(
+                file: motionFile,
+                name: motionName,
+                sizeBytes: motionSize,
+                mimeType: motionMime,
+                parentId: targetId,
+                autoPolicy: 'reuse',
+                origin: TransferOrigin.backup,
+                contentSha256: motionSha,
+              );
+              motionTaskId = motionTask.id;
+            } catch (_) {
+              await transfers.cancelTask(imageTask.id);
+              rethrow;
+            }
+          }
+
+          final imageDone = await transfers.waitForTask(imageTask.id);
+          final motionDone = motionTaskId == null
+              ? null
+              : await transfers.waitForTask(motionTaskId);
+          final imageOk =
+              imageDone?.status == TransferStatus.completed &&
+              imageDone?.nodeId != null;
+          final motionOk =
+              motionTaskId == null ||
+              (motionDone?.status == TransferStatus.completed &&
+                  motionDone?.nodeId != null);
+          if (imageOk && motionOk) {
+            final imageNodeId = imageDone!.nodeId!;
+            final motionNodeId = motionDone?.nodeId;
+            if (motionFile != null && motionNodeId != null) {
+              await transfers.api.finalizeLivePhoto(
+                imageNodeId: imageNodeId,
+                motionNodeId: motionNodeId,
+              );
+            }
+            final primaryAlbumId = candidate.album?.id ?? '__unfiled__';
+            await db.rememberBackupReference(
+              assetId: asset.id,
+              albumId: primaryAlbumId,
+              role: 'image',
+              nodeId: imageNodeId,
+              ready: true,
+            );
+            if (motionNodeId != null) {
+              await db.rememberBackupReference(
+                assetId: asset.id,
+                albumId: primaryAlbumId,
+                role: 'motion',
+                nodeId: motionNodeId,
+                ready: true,
+              );
+            }
+            final referenceFailures = await _ensureAlbumReferences(
+              candidate: candidate,
+              imageFile: origin.image,
+              imageName: imageName,
+              imageSize: imageSize,
+              imageMime: imageMime,
+              imageSha: imageSha,
+              motionFile: motionFile,
+              motionName: motionName,
+              motionSize: motionSize,
+              motionMime: motionMime,
+              motionSha: motionSha,
+              motionNodeId: motionNodeId,
+              targetCache: targetCache,
+            );
+            await db.markPhotoBackedUp(
+              asset.id,
+              imageNodeId,
+              clearJob: referenceFailures == 0,
+            );
+            if (referenceFailures > 0) {
+              await _markJobFailed(asset.id, '$referenceFailures 个相册引用尚未完成');
+            }
+            succeeded++;
+          } else {
+            final partial = imageOk && !motionOk;
+            final reason =
+                imageDone?.error ??
+                motionDone?.error ??
+                (partial ? '实况视频未完成上传' : '上传未完成');
+            await db.markPhotoBackupFailed(
+              asset.id,
+              error: reason,
+              partial: partial,
+            );
+            await _markJobFailed(asset.id, reason);
+            failed++;
+          }
+        } catch (error) {
+          if (error is ApiException && error.isUnauthorized) {
+            onUnauthorized?.call();
+          }
+          await db.markPhotoBackupFailed(asset.id, error: error.toString());
+          await _markJobFailed(
+            asset.id,
+            error.toString(),
+            permanent: _isPermanentError(error),
+          );
+          failed++;
+        } finally {
+          _done++;
+          notifyListeners();
+        }
+      }
+    } finally {
+      _running = false;
+      _revision++;
+      if (succeeded > 0) {
+        lastSuccessAt = DateTime.now();
+        lastSuccessCount = succeeded;
+        await _healthStore.save(
+          lastScanAt: lastScanAt,
+          lastSuccessAt: lastSuccessAt,
+          lastSuccessCount: lastSuccessCount,
+        );
+      }
+      if (failed == 0 && succeeded > 0) {
+        _lastMessage = '已备份 $succeeded 项';
+      } else if (failed > 0 && succeeded > 0) {
+        _lastMessage = '备份结束：成功 $succeeded 项，失败 $failed 项';
+      } else if (failed > 0) {
+        _lastMessage = '备份失败：$failed 项未完成';
+      }
+      await _refreshJobSummary();
+      unawaited(_scheduleRetry());
+      notifyListeners();
+    }
+
+    return BackupRunResult(
+      succeeded: succeeded,
+      failed: failed,
+      skipped: candidates.length - succeeded - failed,
+      message: _lastMessage,
+    );
+  }
+
+  Future<String> _fileFingerprint(
+    String assetId,
+    String role,
+    File file,
+  ) async {
+    final stat = await file.stat();
+    final size = stat.size;
+    final modified = stat.modified.millisecondsSinceEpoch;
+    final cached = await db.mediaFingerprint(assetId: assetId, role: role);
+    if (cached != null &&
+        cached.sizeBytes == size &&
+        cached.modifiedAt == modified) {
+      return cached.sha256;
+    }
+    final digest = await sha256File(file);
+    await db.rememberMediaFingerprint(
+      MediaFingerprintRecord(
+        assetId: assetId,
+        role: role,
+        sizeBytes: size,
+        modifiedAt: modified,
+        sha256: digest,
+      ),
+    );
+    return digest;
+  }
+
+  Future<int> _ensureAlbumReferences({
+    required _BackupCandidate candidate,
+    required File imageFile,
+    required String imageName,
+    required int imageSize,
+    required String imageMime,
+    required String imageSha,
+    required File? motionFile,
+    required String? motionName,
+    required int? motionSize,
+    required String? motionMime,
+    required String? motionSha,
+    required String? motionNodeId,
+    required Map<String, String> targetCache,
+  }) async {
+    if (preferences.destinationMode !=
+            BackupDestinationMode.mirrorAlbumFolders ||
+        candidate.albums.length <= 1) {
+      return 0;
+    }
+    var failures = 0;
+    for (final album in candidate.albums.skip(1)) {
+      try {
+        final targetId = await _resolveTargetFolder(album, targetCache);
+        final imageReference = await _ensureReference(
+          assetId: candidate.asset.id,
+          albumId: album.id,
+          role: 'image',
+          file: imageFile,
+          name: imageName,
+          sizeBytes: imageSize,
+          mimeType: imageMime,
+          checksum: imageSha,
+          parentId: targetId,
+        );
+        if (imageReference == null) {
+          failures++;
+          continue;
+        }
+        if (motionFile != null &&
+            motionName != null &&
+            motionSize != null &&
+            motionMime != null &&
+            motionSha != null) {
+          final motionReference = await _ensureReference(
+            assetId: candidate.asset.id,
+            albumId: album.id,
+            role: 'motion',
+            file: motionFile,
+            name: motionName,
+            sizeBytes: motionSize,
+            mimeType: motionMime,
+            checksum: motionSha,
+            parentId: targetId,
+          );
+          if (motionReference == null) {
+            failures++;
+            continue;
+          }
+          await transfers.api.finalizeLivePhoto(
+            imageNodeId: imageReference,
+            motionNodeId: motionReference,
+          );
+        }
+      } catch (error) {
+        failures++;
+      }
+    }
+    return failures;
+  }
+
+  Future<String?> _ensureReference({
+    required String assetId,
+    required String albumId,
+    required String role,
+    required File file,
+    required String name,
+    required int sizeBytes,
+    required String mimeType,
+    required String checksum,
+    required String parentId,
+  }) async {
+    final existing = await db.backupReferenceNode(
+      assetId: assetId,
+      albumId: albumId,
+      role: role,
+    );
+    if (existing != null) return existing;
+    final task = await transfers.enqueueUpload(
+      file: file,
+      name: name,
+      sizeBytes: sizeBytes,
+      mimeType: mimeType,
+      parentId: parentId,
+      autoPolicy: 'reuse',
+      origin: TransferOrigin.backup,
+      contentSha256: checksum,
+    );
+    final done = await transfers.waitForTask(task.id);
+    if (done?.status == TransferStatus.completed && done?.nodeId != null) {
+      await db.rememberBackupReference(
+        assetId: assetId,
+        albumId: albumId,
+        role: role,
+        nodeId: done!.nodeId,
+        ready: true,
+      );
+      return done.nodeId;
+    }
+    await db.rememberBackupReference(
+      assetId: assetId,
+      albumId: albumId,
+      role: role,
+      ready: false,
+      error: done?.error ?? '引用创建未完成',
+    );
+    return null;
+  }
+
+  Future<void> _markJobFailed(
+    String assetId,
+    String error, {
+    bool permanent = false,
+  }) async {
+    final previous = await db.backupJobAttempt(assetId);
+    final attempt = previous + 1;
+    final willRetry = !permanent && attempt < 5;
+    final nextRetryAt = willRetry
+        ? DateTime.now().add(backupRetryDelay(attempt)).millisecondsSinceEpoch
+        : null;
+    await db.markBackupJobFailed(
+      assetId,
+      attempt: attempt,
+      error: error,
+      nextRetryAt: nextRetryAt,
+      permanent: !willRetry,
+    );
+  }
+
+  bool _isPermanentError(Object error) {
+    if (error is ApiException) {
+      return error.isUnauthorized ||
+          error.statusCode == 403 ||
+          error.statusCode == 413 ||
+          error.statusCode == 507 ||
+          error.code == 'missing_file' ||
+          error.code == 'changed_file';
+    }
+    return error is StateError;
+  }
+
+  Future<String> _resolveTargetFolder(
+    _AlbumRef? album,
+    Map<String, String> cache,
+  ) async {
+    if (preferences.destinationMode == BackupDestinationMode.dedicatedSpace) {
+      final folder = _safeFolderName(preferences.dedicatedFolderName, '相册同步');
+      final device = _safeFolderName(preferences.deviceFolderName, '我的手机');
+      final key = 'dedicated:$folder:$device';
+      final cached = cache[key];
+      if (cached != null) return cached;
+      final root = await files.ensureFolder(parentId: null, name: folder);
+      final deviceNode = await files.ensureFolder(
+        parentId: root.id,
+        name: device,
+      );
+      cache[key] = deviceNode.id;
+      await db.rememberRemoteTarget(
+        'dedicated',
+        parentId: deviceNode.id,
+        cloudName: '${root.name}/${deviceNode.name}',
+        mode: preferences.destinationMode.name,
+      );
+      return deviceNode.id;
+    }
+
+    final ref = album ?? const _AlbumRef('__unfiled__', '未分类');
+    final key = 'album:${ref.id}';
+    final cached = cache[key];
+    if (cached != null) return cached;
+    final stored = await db.remoteTarget(key);
+    if (stored != null) {
+      cache[key] = stored.parentId;
+      return stored.parentId;
+    }
+    final node = await files.ensureUniqueFolder(
+      parentId: null,
+      name: _safeFolderName(ref.name, '未分类'),
+    );
+    cache[key] = node.id;
+    await db.rememberRemoteTarget(
+      key,
+      parentId: node.id,
+      cloudName: node.name,
+      mode: preferences.destinationMode.name,
+    );
+    return node.id;
+  }
+
+  String _safeFolderName(String raw, String fallback) {
+    final cleaned = raw.trim().replaceAll(RegExp(r'[\\/]+'), ' ').trim();
+    return cleaned.isEmpty ? fallback : cleaned;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    unawaited(_connectivitySubscription?.cancel());
+    unawaited(_batterySubscription?.cancel());
+    super.dispose();
+  }
+}

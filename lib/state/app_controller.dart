@@ -1,0 +1,283 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../data/api_client.dart';
+import '../data/auth_store.dart';
+import '../data/backup_preferences.dart';
+import '../data/local_database.dart';
+import '../data/models.dart';
+import '../data/repositories.dart';
+import '../data/view_preferences.dart';
+import '../services/network_router.dart';
+import '../services/media_cache_service.dart';
+import 'backup_controller.dart';
+import 'transfer_controller.dart';
+
+enum AppPhase { booting, loggedOut, ready }
+
+class AppController extends ChangeNotifier {
+  AppController({
+    ApiClient? api,
+    AuthStore? authStore,
+    LocalDatabase? db,
+    ViewPreferencesStore? viewPreferences,
+    BackupPreferencesStore? backupPreferencesStore,
+  }) : api = api ?? ApiClient(),
+       authStore = authStore ?? AuthStore(),
+       viewPreferences = viewPreferences ?? ViewPreferencesStore(),
+       backupPreferencesStore =
+           backupPreferencesStore ?? BackupPreferencesStore(),
+       db = db ?? LocalDatabase() {
+    files = FileRepository(api: this.api, db: this.db);
+    media = MediaRepository(api: this.api);
+    offline = OfflineRepository(api: this.api, db: this.db);
+    photos = PhotoRepository(db: this.db);
+    transfers = TransferController(
+      api: this.api,
+      offline: offline,
+      db: this.db,
+    );
+    transfers.onUnauthorized = handleUnauthorized;
+    networkRouter = NetworkRouter(api: this.api);
+    backup = BackupController(
+      photos: photos,
+      files: files,
+      transfers: transfers,
+      db: this.db,
+      preferencesStore: this.backupPreferencesStore,
+    );
+    backup.onUnauthorized = handleUnauthorized;
+  }
+
+  final ApiClient api;
+  final AuthStore authStore;
+  final ViewPreferencesStore viewPreferences;
+  final BackupPreferencesStore backupPreferencesStore;
+  final LocalDatabase db;
+  late final NetworkRouter networkRouter;
+  late final MediaCacheService mediaCache = MediaCacheService();
+  late final FileRepository files;
+  late final MediaRepository media;
+  late final OfflineRepository offline;
+  late final PhotoRepository photos;
+  late final TransferController transfers;
+  late final BackupController backup;
+
+  AppPhase phase = AppPhase.booting;
+  RDriveUser? user;
+  String serverUrl = ApiClient.defaultServerUrl;
+  ThemeMode themeMode = ThemeMode.system;
+  FilesViewMode filesViewMode = FilesViewMode.list;
+  bool _booted = false;
+  bool _usingDeviceCredential = false;
+
+  Future<void> bootstrap({bool startAutomation = true}) async {
+    if (_booted) return;
+    _booted = true;
+    final viewModeFuture = viewPreferences.loadFilesViewMode();
+    final backupPreferencesFuture = backup.load();
+    final snapshot = await authStore.load(
+      preferDeviceCredential: !startAutomation,
+    );
+    _usingDeviceCredential = snapshot.usesDeviceCredential;
+    filesViewMode = await viewModeFuture;
+    await backupPreferencesFuture;
+    serverUrl = snapshot.serverUrl;
+    themeMode = snapshot.themeMode;
+    user = snapshot.user;
+    api.configure(baseUrl: serverUrl, token: snapshot.token);
+    networkRouter.allowPermissionPrompt = startAutomation;
+    await networkRouter.initialize(publicUrl: serverUrl);
+    serverUrl = networkRouter.activeUrl;
+    if (snapshot.token != null && snapshot.token!.isNotEmpty) {
+      try {
+        final data = await api.me();
+        if (data['kind'] == 'user' && data['user'] is Map) {
+          user = RDriveUser.fromJson(
+            Map<String, dynamic>.from(data['user'] as Map),
+          );
+          await _enterReady(startAutomation: startAutomation);
+          return;
+        }
+        if (data['kind'] == 'device' && snapshot.user != null) {
+          user = snapshot.user;
+          await _enterReady(startAutomation: startAutomation);
+          return;
+        }
+        await _forceLoggedOut();
+        return;
+      } on ApiException catch (error) {
+        if (error.isUnauthorized) {
+          await _forceLoggedOut();
+          return;
+        }
+        if (snapshot.user != null) {
+          user = snapshot.user;
+          await _enterReady(startAutomation: startAutomation);
+          return;
+        }
+      }
+    }
+    phase = AppPhase.loggedOut;
+    notifyListeners();
+  }
+
+  Future<void> login({
+    required String serverUrl,
+    required String username,
+    required String password,
+    bool initialize = false,
+  }) async {
+    final normalized = ApiClient.normalizeBaseUrl(serverUrl);
+    api.configure(baseUrl: normalized, token: null);
+    api.setVaultToken(null);
+    final data = initialize
+        ? await api.initialize(username: username, password: password)
+        : await api.login(username: username, password: password);
+    final token = data['token'] as String?;
+    final userMap = data['user'];
+    if (token == null || token.isEmpty || userMap is! Map) {
+      throw const ApiException(0, 'bad_response', '服务器返回了无法识别的登录结果');
+    }
+    final parsed = RDriveUser.fromJson(Map<String, dynamic>.from(userMap));
+    api.setToken(token);
+    _usingDeviceCredential = false;
+    this.serverUrl = normalized;
+    user = parsed;
+    String? instanceId;
+    try {
+      instanceId = (await api.health())['instance_id']?.toString();
+    } catch (_) {
+      instanceId = null;
+    }
+    await networkRouter.initialize(
+      publicUrl: normalized,
+      instanceId: instanceId,
+    );
+    await authStore.saveSession(
+      serverUrl: normalized,
+      token: token,
+      user: parsed,
+    );
+    await _enterReady();
+  }
+
+  Future<void> logout() async {
+    if (api.token != null) {
+      try {
+        await api.logout().timeout(const Duration(seconds: 4));
+      } catch (_) {
+        // Even when the server is unreachable, sign out locally.
+      }
+    }
+    transfers.detach();
+    api.setToken(null);
+    api.setVaultToken(null);
+    await authStore.clearSession();
+    await authStore.clearDeviceCredential();
+    user = null;
+    phase = AppPhase.loggedOut;
+    notifyListeners();
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (themeMode == mode) return;
+    themeMode = mode;
+    notifyListeners();
+    await authStore.saveThemeMode(mode);
+  }
+
+  Future<void> setFilesViewMode(FilesViewMode mode) async {
+    if (filesViewMode == mode) return;
+    filesViewMode = mode;
+    notifyListeners();
+    await viewPreferences.saveFilesViewMode(mode);
+  }
+
+  Future<void> refreshUser() async {
+    if (api.token == null) return;
+    try {
+      final data = await api.me();
+      if (data['kind'] == 'user' && data['user'] is Map) {
+        user = RDriveUser.fromJson(
+          Map<String, dynamic>.from(data['user'] as Map),
+        );
+        notifyListeners();
+      }
+    } catch (_) {
+      // Keep the cached user snapshot when offline.
+    }
+  }
+
+  void handleUnauthorized() {
+    if (phase == AppPhase.loggedOut) return;
+    transfers.detach();
+    api.setToken(null);
+    api.setVaultToken(null);
+    user = null;
+    phase = AppPhase.loggedOut;
+    if (_usingDeviceCredential) {
+      unawaited(authStore.clearDeviceCredential());
+    } else {
+      unawaited(authStore.clearSession());
+    }
+    notifyListeners();
+  }
+
+  Future<void> enableDeviceCredential({
+    required String name,
+    required String platform,
+    required String appVersion,
+  }) async {
+    final result = await api.registerDevice(
+      name: name,
+      platform: platform,
+      appVersion: appVersion,
+    );
+    final token = result['token'] as String?;
+    final device = result['device'];
+    final deviceId = device is Map ? device['id']?.toString() : null;
+    if (token == null || token.isEmpty || deviceId == null) {
+      throw const ApiException(0, 'bad_response', '服务器返回了无法识别的设备凭据');
+    }
+    await authStore.saveDeviceCredential(deviceId: deviceId, token: token);
+  }
+
+  Future<bool> hasDeviceCredential() => authStore.hasDeviceCredential();
+
+  Future<String?> deviceCredentialId() => authStore.deviceId();
+
+  Future<void> disableDeviceCredential() => authStore.clearDeviceCredential();
+
+  Future<void> _enterReady({bool startAutomation = true}) async {
+    phase = AppPhase.ready;
+    notifyListeners();
+    await transfers.attach(
+      allowedOrigins: startAutomation ? null : const {TransferOrigin.backup},
+    );
+    if (startAutomation) {
+      backup.startMonitoring();
+      unawaited(backup.reconcileNow());
+      unawaited(backup.maybeAutoBackup());
+    }
+  }
+
+  Future<void> _forceLoggedOut() async {
+    api.setToken(null);
+    user = null;
+    await authStore.clearSession();
+    phase = AppPhase.loggedOut;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    transfers.dispose();
+    networkRouter.dispose();
+    backup.dispose();
+    api.dispose();
+    unawaited(db.close());
+    super.dispose();
+  }
+}

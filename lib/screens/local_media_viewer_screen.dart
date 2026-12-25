@@ -1,0 +1,802 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:photo_manager/photo_manager.dart';
+import 'package:video_player/video_player.dart';
+
+import '../data/api_client.dart';
+import '../data/repositories.dart';
+import '../services/device_download_service.dart';
+import '../services/system_share_service.dart';
+import '../state/app_controller.dart';
+import '../theme/rdrive_colors.dart';
+import '../theme/rdrive_icons.dart';
+import '../utils/formatters.dart';
+import '../widgets/media_action_dock.dart';
+import '../widgets/media_glass_stage.dart';
+import '../widgets/media_metadata_sheet.dart';
+import '../widgets/rdrive_file_icon.dart';
+import '../widgets/rdrive_live_badge.dart';
+import '../widgets/rdrive_sheets.dart';
+import '../widgets/rdrive_ui.dart';
+import '../widgets/rdrive_video_player.dart';
+
+class LocalMediaViewerScreen extends StatefulWidget {
+  const LocalMediaViewerScreen({
+    super.key,
+    required this.assets,
+    required this.initialIndex,
+    required this.photos,
+    required this.backedUp,
+    required this.controller,
+    this.onAssetDeleted,
+  });
+
+  final List<AssetEntity> assets;
+  final int initialIndex;
+  final PhotoRepository photos;
+  final Set<String> backedUp;
+  final AppController controller;
+  final ValueChanged<String>? onAssetDeleted;
+
+  @override
+  State<LocalMediaViewerScreen> createState() => _LocalMediaViewerScreenState();
+}
+
+class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
+  late final PageController _pageController;
+  late final List<AssetEntity> _assets;
+  late int _index;
+  bool _downloading = false;
+  bool _uploading = false;
+  bool _sharing = false;
+  bool _deleting = false;
+
+  static const _deviceDownloads = DeviceDownloadService();
+
+  @override
+  void initState() {
+    super.initState();
+    _assets = List<AssetEntity>.of(widget.assets);
+    _index = _assets.isEmpty
+        ? 0
+        : widget.initialIndex.clamp(0, _assets.length - 1);
+    _pageController = PageController(initialPage: _index);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _showError(Object error, String fallback) {
+    if (!mounted) return;
+    if (error is ApiException && error.isUnauthorized) {
+      widget.controller.handleUnauthorized();
+      return;
+    }
+    showRDriveToast(
+      context,
+      error is ApiException ? error.message : '$fallback：$error',
+      error: true,
+    );
+  }
+
+  Future<void> _downloadCurrent(AssetEntity asset) async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
+    try {
+      final files = await widget.photos.originFiles(asset);
+      final source = files?.image;
+      if (source == null) {
+        if (mounted) showRDriveToast(context, '无法读取本机原文件', error: true);
+        return;
+      }
+      final name = asset.title?.trim().isNotEmpty == true
+          ? asset.title!.trim()
+          : p.basename(source.path);
+      final result = await _deviceDownloads.saveLocalFile(
+        file: source,
+        name: name,
+      );
+      if (mounted && result != null) {
+        showRDriveToast(context, '已保存：${result.savedName}');
+      }
+    } catch (error) {
+      _showError(error, '下载失败');
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
+  Future<void> _uploadCurrent(AssetEntity asset) async {
+    if (_uploading) return;
+    setState(() => _uploading = true);
+    try {
+      final files = await widget.photos.originFiles(asset);
+      final source = files?.image;
+      if (source == null) {
+        if (mounted) showRDriveToast(context, '无法读取本机原文件', error: true);
+        return;
+      }
+      final candidates = <File>[source];
+      final motion = files?.motion;
+      if (asset.isLivePhoto && motion != null) candidates.add(motion);
+      for (final file in candidates) {
+        final name = p.basename(file.path);
+        final size = await file.length();
+        await widget.controller.transfers.enqueueUpload(
+          file: file,
+          name: name,
+          sizeBytes: size,
+          mimeType: mimeForName(name) ?? 'application/octet-stream',
+        );
+      }
+      if (mounted) {
+        showRDriveToast(context, '已加入上传队列 · ${candidates.length} 个文件');
+      }
+    } catch (error) {
+      _showError(error, '上传失败');
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  Future<void> _shareCurrent(AssetEntity asset) async {
+    if (_sharing) return;
+    final origin = SystemShareService.originOf(context);
+    setState(() => _sharing = true);
+    try {
+      final files = await widget.photos.originFiles(asset);
+      final source = files?.image;
+      if (source == null) {
+        if (mounted) showRDriveToast(context, '无法读取本机原文件', error: true);
+        return;
+      }
+      final candidates = <File>[source];
+      final motion = files?.motion;
+      if (asset.isLivePhoto && motion != null) candidates.add(motion);
+      await SystemShareService.shareFiles(
+        files: candidates,
+        title: _assetTitle(asset),
+        origin: origin,
+      );
+    } catch (error) {
+      _showError(error, '分享失败');
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
+
+  Future<void> _deleteCurrent(AssetEntity asset) async {
+    if (_deleting) return;
+    final backedUp = widget.backedUp.contains(asset.id);
+    final subject = asset.isLivePhoto
+        ? '这张实况照片及其动态视频'
+        : asset.type == AssetType.video
+        ? '这个视频'
+        : '这张照片';
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '删除本机文件',
+      message:
+          '将从本机相册永久删除$subject，此操作无法撤销。'
+          '${backedUp ? '云端备份不受影响。' : ''}',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      final deleted = await PhotoManager.editor.deleteWithIds([asset.id]);
+      if (!mounted || !deleted.contains(asset.id)) return;
+      final previousIndex = _index;
+      setState(() {
+        _assets.removeWhere((item) => item.id == asset.id);
+        if (_assets.isEmpty) {
+          _index = 0;
+        } else if (_index >= _assets.length) {
+          _index = _assets.length - 1;
+        }
+      });
+      widget.onAssetDeleted?.call(asset.id);
+      showRDriveToast(context, backedUp ? '已从本机删除，云端备份保留' : '已从本机删除');
+      if (_assets.isEmpty) {
+        Navigator.of(context).pop();
+        return;
+      }
+      if (_index != previousIndex) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _pageController.hasClients) {
+            _pageController.jumpToPage(_index);
+          }
+        });
+      }
+    } catch (error) {
+      _showError(error, '删除失败');
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = RDriveColors.of(context);
+    if (_assets.isEmpty) {
+      return Scaffold(
+        backgroundColor: colors.shell,
+        body: Center(
+          child: RDriveButton(
+            label: '返回相册',
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+        ),
+      );
+    }
+    final asset = _assets[_index];
+    final backedUp = widget.backedUp.contains(asset.id);
+    final title = _assetTitle(asset);
+    final isVideo = asset.type == AssetType.video;
+    return Scaffold(
+      backgroundColor: colors.shell,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 10, 4),
+              child: Row(
+                children: [
+                  RDriveIconButton(
+                    icon: PhosphorIconsRegular.arrowLeft,
+                    tooltip: '返回',
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w600,
+                            color: colors.foreground,
+                            height: 1.3,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${_index + 1} / ${_assets.length}'
+                          ' · ${formatDateTime(asset.createDateTime.toIso8601String())}'
+                          '${isVideo
+                              ? ' · 视频'
+                              : asset.isLivePhoto
+                              ? ' · 实况'
+                              : ' · 照片'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: colors.mutedForeground,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  RDriveBadge(
+                    label: backedUp ? '已备份' : '未备份',
+                    icon: backedUp
+                        ? PhosphorIconsRegular.cloudCheck
+                        : PhosphorIconsRegular.cloudArrowUp,
+                    color: backedUp ? colors.success : colors.mutedForeground,
+                  ),
+                  const SizedBox(width: 4),
+                  RDriveIconButton(
+                    icon: PhosphorIconsRegular.info,
+                    tooltip: '详细信息',
+                    onPressed: () => showLocalMediaMetadataSheet(
+                      context,
+                      asset: asset,
+                      photos: widget.photos,
+                      backedUp: backedUp,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: PageView.builder(
+                      controller: _pageController,
+                      itemCount: _assets.length,
+                      onPageChanged: (value) => setState(() => _index = value),
+                      itemBuilder: (context, index) {
+                        final item = _assets[index];
+                        return _LocalMediaPage(
+                          key: ValueKey(item.id),
+                          asset: item,
+                          photos: widget.photos,
+                          active: index == _index,
+                        );
+                      },
+                    ),
+                  ),
+                  Positioned(
+                    top: 10,
+                    right: 16,
+                    child: MediaActionDock(
+                      children: [
+                        MediaActionButton(
+                          icon: PhosphorIconsRegular.downloadSimple,
+                          tooltip: '下载到设备',
+                          busy: _downloading,
+                          onTap: _downloading
+                              ? null
+                              : () => _downloadCurrent(asset),
+                        ),
+                        MediaActionButton(
+                          icon: PhosphorIconsRegular.uploadSimple,
+                          tooltip: '上传到云盘',
+                          busy: _uploading,
+                          onTap: _uploading
+                              ? null
+                              : () => _uploadCurrent(asset),
+                        ),
+                        MediaActionButton(
+                          icon: PhosphorIconsRegular.shareFat,
+                          tooltip: '系统分享',
+                          busy: _sharing,
+                          onTap: _sharing ? null : () => _shareCurrent(asset),
+                        ),
+                        const MediaActionDivider(),
+                        MediaActionButton(
+                          icon: PhosphorIconsRegular.trash,
+                          tooltip: '删除本机文件',
+                          busy: _deleting,
+                          destructive: true,
+                          onTap: _deleting ? null : () => _deleteCurrent(asset),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LocalMediaPage extends StatelessWidget {
+  const _LocalMediaPage({
+    super.key,
+    required this.asset,
+    required this.photos,
+    required this.active,
+  });
+
+  final AssetEntity asset;
+  final PhotoRepository photos;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final isVideo = asset.type == AssetType.video;
+    return MediaGlassStage(
+      margin: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+      child: isVideo
+          ? _LocalVideoView(asset: asset, active: active)
+          : _LocalPhotoView(asset: asset, photos: photos, active: active),
+    );
+  }
+}
+
+class _LocalPhotoView extends StatefulWidget {
+  const _LocalPhotoView({
+    required this.asset,
+    required this.photos,
+    required this.active,
+  });
+
+  final AssetEntity asset;
+  final PhotoRepository photos;
+  final bool active;
+
+  @override
+  State<_LocalPhotoView> createState() => _LocalPhotoViewState();
+}
+
+class _LocalPhotoViewState extends State<_LocalPhotoView> {
+  final TransformationController _transform = TransformationController();
+  File? _imageFile;
+  VideoPlayerController? _motion;
+  bool _videoReady = false;
+  bool _playing = false;
+  bool _holding = false;
+  bool _loading = true;
+  int _token = 0;
+
+  bool get _live => widget.asset.isLivePhoto && _motion != null;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(covariant _LocalPhotoView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.active && _playing) {
+      unawaited(_stopMotion());
+    }
+  }
+
+  Future<void> _load() async {
+    final token = ++_token;
+    PhotoOriginFiles? files;
+    try {
+      files = await widget.photos.originFiles(widget.asset);
+    } catch (_) {
+      files = null;
+    }
+    if (!mounted || token != _token) return;
+    setState(() {
+      _imageFile = files?.image;
+      _loading = false;
+    });
+    final motionFile = files?.motion;
+    if (motionFile == null || !widget.asset.isLivePhoto) return;
+    VideoPlayerController? created;
+    try {
+      created = VideoPlayerController.file(motionFile);
+      await created.initialize();
+      await created.setLooping(false);
+      await created.setVolume(0);
+      if (!mounted || token != _token) {
+        await created.dispose();
+        return;
+      }
+      created.addListener(_onMotionChanged);
+      setState(() {
+        _motion = created;
+        _videoReady = true;
+      });
+    } catch (_) {
+      if (created != null) {
+        try {
+          await created.dispose();
+        } catch (_) {
+          // keep static photo usable
+        }
+      }
+    }
+  }
+
+  void _onMotionChanged() {
+    if (!_playing) return;
+    final value = _motion?.value;
+    if (value != null &&
+        (value.isCompleted ||
+            (value.duration > Duration.zero &&
+                value.position >= value.duration))) {
+      unawaited(_stopMotion());
+    }
+  }
+
+  Future<void> _startMotion({bool fromHold = false}) async {
+    final motion = _motion;
+    if (motion == null) return;
+    if (fromHold && !_holding) return;
+    await motion.seekTo(Duration.zero);
+    if (!mounted || (fromHold && !_holding)) return;
+    setState(() => _playing = true);
+    await motion.play();
+  }
+
+  Future<void> _stopMotion() async {
+    if (mounted && _playing) setState(() => _playing = false);
+    final motion = _motion;
+    if (motion == null) return;
+    try {
+      await motion.pause();
+      await motion.seekTo(Duration.zero);
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  void _toggleZoom() {
+    final current = _transform.value.getMaxScaleOnAxis();
+    if (current > 1.1) {
+      _transform.value = Matrix4.identity();
+    } else {
+      _transform.value = Matrix4.identity()..scaleByDouble(2.5, 2.5, 1, 1);
+    }
+  }
+
+  @override
+  void dispose() {
+    _token++;
+    final motion = _motion;
+    _motion = null;
+    if (motion != null) {
+      motion.removeListener(_onMotionChanged);
+      unawaited(motion.dispose());
+    }
+    _transform.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = RDriveColors.of(context);
+    final asset = widget.asset;
+    final aspect = asset.orientatedHeight > 0
+        ? asset.orientatedWidth / asset.orientatedHeight
+        : 1.0;
+    final motion = _motion;
+    final videoSize = motion?.value.size;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onDoubleTap: _toggleZoom,
+      onLongPressStart: _live
+          ? (_) {
+              _holding = true;
+              unawaited(_startMotion(fromHold: true));
+            }
+          : null,
+      onLongPressEnd: _live
+          ? (_) {
+              _holding = false;
+              unawaited(_stopMotion());
+            }
+          : null,
+      onLongPressCancel: _live
+          ? () {
+              _holding = false;
+              unawaited(_stopMotion());
+            }
+          : null,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          InteractiveViewer(
+            transformationController: _transform,
+            minScale: 1,
+            maxScale: 5,
+            panEnabled: !_playing,
+            scaleEnabled: !_playing,
+            child: SizedBox.expand(
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: aspect > 0 ? aspect : 1,
+                  child: ClipRect(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _LocalImageSurface(
+                          asset: asset,
+                          file: _imageFile,
+                          loading: _loading,
+                        ),
+                        if (motion != null &&
+                            videoSize != null &&
+                            videoSize.width > 0 &&
+                            videoSize.height > 0)
+                          IgnorePointer(
+                            child: AnimatedOpacity(
+                              opacity: _playing ? 1 : 0,
+                              duration: const Duration(milliseconds: 240),
+                              curve: Curves.easeOutCubic,
+                              child: FittedBox(
+                                fit: BoxFit.contain,
+                                child: SizedBox(
+                                  width: videoSize.width,
+                                  height: videoSize.height,
+                                  child: VideoPlayer(motion),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (asset.isLivePhoto || _playing)
+            Positioned(
+              left: 12,
+              top: 12,
+              child: RDriveLiveBadge(overlay: true, active: _playing),
+            ),
+          if (asset.isLivePhoto && _videoReady && !_playing)
+            Positioned(
+              left: 12,
+              bottom: 12,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.48),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '长按播放实况',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white.withValues(alpha: 0.92),
+                  ),
+                ),
+              ),
+            ),
+          if (_loading)
+            Center(child: RDriveSpinner(size: 22, color: colors.primary)),
+        ],
+      ),
+    );
+  }
+}
+
+class _LocalImageSurface extends StatelessWidget {
+  const _LocalImageSurface({
+    required this.asset,
+    required this.file,
+    required this.loading,
+  });
+
+  final AssetEntity asset;
+  final File? file;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    if (loading) return const SizedBox.expand();
+    final file = this.file;
+    if (file == null) {
+      return _ThumbnailFallback(asset: asset);
+    }
+    return Image.file(
+      file,
+      fit: BoxFit.contain,
+      gaplessPlayback: true,
+      errorBuilder: (context, error, stack) => _ThumbnailFallback(asset: asset),
+    );
+  }
+}
+
+class _ThumbnailFallback extends StatefulWidget {
+  const _ThumbnailFallback({required this.asset});
+
+  final AssetEntity asset;
+
+  @override
+  State<_ThumbnailFallback> createState() => _ThumbnailFallbackState();
+}
+
+class _ThumbnailFallbackState extends State<_ThumbnailFallback> {
+  late final Future<Uint8List?> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = widget.asset.thumbnailDataWithSize(
+      const ThumbnailSize(2048, 2048),
+      quality: 95,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = RDriveColors.of(context);
+    return FutureBuilder<Uint8List?>(
+      future: _future,
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (bytes != null) {
+          return Image.memory(
+            bytes,
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+          );
+        }
+        if (snapshot.hasError) {
+          return Center(
+            child: Icon(
+              PhosphorIconsRegular.imageSquare,
+              size: 36,
+              color: colors.mutedForeground,
+            ),
+          );
+        }
+        return Center(child: RDriveSpinner(size: 20, color: colors.primary));
+      },
+    );
+  }
+}
+
+class _LocalVideoView extends StatefulWidget {
+  const _LocalVideoView({required this.asset, required this.active});
+
+  final AssetEntity asset;
+  final bool active;
+
+  @override
+  State<_LocalVideoView> createState() => _LocalVideoViewState();
+}
+
+class _LocalVideoViewState extends State<_LocalVideoView> {
+  late Future<File?> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = widget.asset.file;
+  }
+
+  @override
+  void didUpdateWidget(covariant _LocalVideoView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.asset.id != widget.asset.id) {
+      _future = widget.asset.file;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = RDriveColors.of(context);
+    return FutureBuilder<File?>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return Center(child: RDriveSpinner(size: 24, color: colors.primary));
+        }
+        final file = snapshot.data;
+        if (snapshot.hasError || file == null) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  PhosphorIconsRegular.filmStrip,
+                  size: 34,
+                  color: colors.mutedForeground,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '无法读取本机视频',
+                  style: TextStyle(fontSize: 13, color: colors.mutedForeground),
+                ),
+              ],
+            ),
+          );
+        }
+        return RDriveVideoPlayer(
+          localPath: file.path,
+          title: _assetTitle(widget.asset),
+          subtitle: '本机视频',
+          active: widget.active,
+        );
+      },
+    );
+  }
+}
+
+String _assetTitle(AssetEntity asset) {
+  final title = asset.title?.trim();
+  if (title != null && title.isNotEmpty) return title;
+  return asset.type == AssetType.video ? '本机视频' : '本机照片';
+}

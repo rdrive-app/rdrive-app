@@ -1,0 +1,172 @@
+package cn.rdrive.rdrive_app
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.Collections
+
+class MainActivity : FlutterActivity() {
+    companion object {
+        private const val CHANNEL = "cn.rdrive.rdrive_app/share_intent"
+    }
+
+    private val pendingSharedFiles = Collections.synchronizedList(mutableListOf<String>())
+    private var channel: MethodChannel? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).also { methodChannel ->
+            methodChannel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInitialShare" -> result.success(consumePendingFiles())
+                    else -> result.notImplemented()
+                }
+            }
+        }
+        handleShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    private fun consumePendingFiles(): ArrayList<String> {
+        synchronized(pendingSharedFiles) {
+            val files = ArrayList(pendingSharedFiles)
+            pendingSharedFiles.clear()
+            return files
+        }
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+        val uris = try {
+            extractStreamUris(intent)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (uris.isEmpty()) return
+        Thread {
+            val copied = copyToInbox(uris)
+            if (copied.isEmpty()) return@Thread
+            pendingSharedFiles.addAll(copied)
+            runOnUiThread {
+                channel?.invokeMethod("onShareReceived", ArrayList(copied))
+            }
+        }.start()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractStreamUris(intent: Intent): List<Uri> {
+        val result = LinkedHashSet<Uri>()
+        val clipData = intent.clipData
+        if (clipData != null) {
+            for (index in 0 until clipData.itemCount) {
+                clipData.getItemAt(index).uri?.let(result::add)
+            }
+        }
+        val extra = intent.extras?.get(Intent.EXTRA_STREAM)
+        when (extra) {
+            is Uri -> result.add(extra)
+            is ArrayList<*> -> extra.forEach { if (it is Uri) result.add(it) }
+            is Array<*> -> extra.forEach { if (it is Uri) result.add(it) }
+        }
+        return result.toList()
+    }
+
+    private fun copyToInbox(uris: List<Uri>): List<String> {
+        val inbox = File(filesDir, "shared_inbox")
+        val batch = File(inbox, System.currentTimeMillis().toString())
+        if (!batch.mkdirs() && !batch.isDirectory) return emptyList()
+        val copied = mutableListOf<String>()
+        uris.forEachIndexed { index, uri ->
+            val file = copyUriToFile(uri, batch, index)
+            if (file != null) copied.add(file.absolutePath)
+        }
+        if (copied.isEmpty()) {
+            batch.delete()
+        }
+        return copied
+    }
+
+    private fun copyUriToFile(uri: Uri, directory: File, index: Int): File? {
+        val destination = uniqueDestination(directory, resolveFileName(uri, index))
+        return try {
+            val input = if (uri.scheme == "file") {
+                val path = uri.path ?: return null
+                FileInputStream(File(path))
+            } else {
+                contentResolver.openInputStream(uri) ?: return null
+            }
+            input.use { source ->
+                FileOutputStream(destination).use { sink ->
+                    source.copyTo(sink)
+                }
+            }
+            destination
+        } catch (_: Exception) {
+            destination.delete()
+            null
+        }
+    }
+
+    private fun resolveFileName(uri: Uri, index: Int): String {
+        var displayName: String? = null
+        if (uri.scheme == "content") {
+            contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (column >= 0) {
+                        displayName = cursor.getString(column)
+                    }
+                }
+            }
+        } else if (uri.scheme == "file") {
+            displayName = uri.lastPathSegment
+        }
+        val cleaned = displayName
+            ?.substringAfterLast('/')
+            ?.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            ?.trim()
+            ?.take(180)
+        if (!cleaned.isNullOrEmpty()) return cleaned
+        val extension = contentResolver.getType(uri)
+            ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        return "shared_${System.currentTimeMillis()}_$index" +
+            if (extension != null) ".$extension" else ""
+    }
+
+    private fun uniqueDestination(directory: File, name: String): File {
+        var candidate = File(directory, name)
+        if (!candidate.exists()) return candidate
+        val base = candidate.nameWithoutExtension
+        val extension = candidate.extension
+        var suffix = 2
+        while (candidate.exists()) {
+            val nextName = if (extension.isNotEmpty()) {
+                "$base ($suffix).$extension"
+            } else {
+                "$base ($suffix)"
+            }
+            candidate = File(directory, nextName)
+            suffix++
+        }
+        return candidate
+    }
+}

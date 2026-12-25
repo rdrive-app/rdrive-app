@@ -1,0 +1,214 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rdrive_app/screens/login_screen.dart';
+import 'package:rdrive_app/state/app_controller.dart';
+import 'package:rdrive_app/theme/rdrive_colors.dart';
+import 'package:rdrive_app/theme/rdrive_icons.dart';
+import 'package:rdrive_app/theme/rdrive_theme.dart';
+import 'package:rdrive_app/widgets/rdrive_document_view.dart';
+import 'package:rdrive_app/widgets/rdrive_ui.dart';
+
+void main() {
+  testWidgets(
+    'login screen renders custom branding and validates empty input',
+    (tester) async {
+      final controller = AppController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: RDriveTheme.light(),
+          home: LoginScreen(controller: controller),
+        ),
+      );
+      expect(find.text('RDrive'), findsOneWidget);
+      expect(find.text('服务器地址'), findsOneWidget);
+      expect(find.text('用户名'), findsOneWidget);
+      expect(find.text('密码'), findsOneWidget);
+      expect(find.text('登录'), findsOneWidget);
+      expect(find.text('首次部署？初始化管理员账号'), findsOneWidget);
+
+      await tester.tap(find.text('登录'));
+      await tester.pump();
+      expect(find.text('请输入用户名和密码'), findsOneWidget);
+    },
+  );
+
+  testWidgets('bottom navigation exposes four primary sections', (
+    tester,
+  ) async {
+    var tapped = -1;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: RDriveTheme.light(),
+        home: Scaffold(
+          body: Center(
+            child: RDriveBottomNav(
+              currentIndex: 0,
+              onTap: (index) => tapped = index,
+              items: const [
+                RDriveNavItem(
+                  label: '相册',
+                  icon: PhosphorIconsRegular.images,
+                  activeIcon: PhosphorIconsFill.images,
+                ),
+                RDriveNavItem(
+                  label: '我的空间',
+                  icon: PhosphorIconsRegular.folderOpen,
+                  activeIcon: PhosphorIconsFill.folderOpen,
+                ),
+                RDriveNavItem(
+                  label: '传输',
+                  icon: PhosphorIconsRegular.arrowsDownUp,
+                  activeIcon: PhosphorIconsFill.arrowsDownUp,
+                  badge: 2,
+                ),
+                RDriveNavItem(
+                  label: '发现',
+                  icon: PhosphorIconsRegular.gridFour,
+                  activeIcon: PhosphorIconsFill.gridFour,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('相册'), findsOneWidget);
+    expect(find.text('我的空间'), findsOneWidget);
+    expect(find.text('传输'), findsOneWidget);
+    expect(find.text('发现'), findsOneWidget);
+    expect(find.text('离线'), findsNothing);
+    expect(find.text('2'), findsOneWidget);
+
+    await tester.tap(find.text('我的空间'));
+    await tester.pump();
+    expect(tapped, 1);
+  });
+
+  test('light and dark themes expose the rdrive design tokens', () {
+    final light = RDriveTheme.light();
+    final dark = RDriveTheme.dark();
+    final lightColors = light.extension<RDriveColors>()!;
+    final darkColors = dark.extension<RDriveColors>()!;
+    expect(lightColors.primary, const Color(0xFF0666EB));
+    expect(lightColors.shell, const Color(0xFFF1F3F5));
+    expect(darkColors.primary, const Color(0xFF4D8DF7));
+    expect(darkColors.shell, const Color(0xFF14161A));
+    expect(light.textTheme.bodyMedium?.fontFamily, 'Geist');
+    expect(light.scaffoldBackgroundColor, lightColors.shell);
+  });
+
+  testWidgets('bottom sheet dismisses when the barrier is tapped', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: RDriveTheme.light(),
+        home: Builder(
+          builder: (context) {
+            return Scaffold(
+              body: Center(
+                child: RDriveButton(
+                  label: '打开操作',
+                  onPressed: () {
+                    showRDriveSheet<void>(
+                      context,
+                      (_) => const SizedBox(
+                        height: 220,
+                        child: Center(child: Text('操作内容')),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('操作内容'), findsOneWidget);
+
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    expect(find.text('操作内容'), findsNothing);
+  });
+
+  testWidgets('markdown preview renders content and highlighted code blocks', (
+    tester,
+  ) async {
+    const source = '''
+# 标题
+
+**粗体内容**
+
+```dart
+void main() {
+  print('hello');
+}
+```
+''';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: RDriveTheme.light(),
+        home: const Scaffold(
+          body: SingleChildScrollView(child: RDriveMarkdownView(data: source)),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('标题', findRichText: true), findsOneWidget);
+    expect(find.textContaining('粗体内容', findRichText: true), findsOneWidget);
+    expect(find.textContaining('# 标题', findRichText: true), findsNothing);
+    expect(find.byType(RDriveCodeBlock), findsOneWidget);
+    expect(
+      find.textContaining('void main()', findRichText: true),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('code block applies syntax highlighting colors', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: RDriveTheme.light(),
+        home: const Scaffold(
+          body: RDriveCodeBlock(
+            source: 'const answer: number = 42;',
+            language: 'typescript',
+            title: 'demo.ts',
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('demo.ts'), findsOneWidget);
+    final richText = tester
+        .widgetList<RichText>(
+          find.descendant(
+            of: find.byType(RDriveCodeBlock),
+            matching: find.byType(RichText),
+          ),
+        )
+        .firstWhere(
+          (widget) => widget.text.toPlainText().contains('const answer'),
+        );
+    expect(richText.text.toPlainText(), contains('const answer'));
+    final colors = <Color>{};
+    void collectColors(InlineSpan span) {
+      if (span is TextSpan && span.style?.color != null) {
+        colors.add(span.style!.color!);
+      }
+      if (span is TextSpan && span.children != null) {
+        for (final child in span.children!) {
+          collectColors(child);
+        }
+      }
+    }
+
+    collectColors(richText.text);
+    expect(colors.length, greaterThan(1));
+  });
+}
