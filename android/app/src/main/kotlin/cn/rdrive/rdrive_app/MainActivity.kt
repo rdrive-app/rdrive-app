@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import cn.rdrive.rdrive_app.background.BackgroundScheduler
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -15,10 +16,36 @@ import java.util.Collections
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "cn.rdrive.rdrive_app/share_intent"
+        private const val BACKGROUND_CHANNEL = "cn.rdrive.app/background_backup"
     }
 
     private val pendingSharedFiles = Collections.synchronizedList(mutableListOf<String>())
     private var channel: MethodChannel? = null
+    private var inForeground = false
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        BackgroundScheduler.setActivityCreated()
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!inForeground) {
+            inForeground = true
+            BackgroundScheduler.setAppForeground(applicationContext, true)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (inForeground) {
+            inForeground = false
+            BackgroundScheduler.setAppForeground(applicationContext, false)
+            if (!isChangingConfigurations) {
+                BackgroundScheduler.enqueueBackupWorker(applicationContext)
+            }
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -28,6 +55,32 @@ class MainActivity : FlutterActivity() {
                     "getInitialShare" -> result.success(consumePendingFiles())
                     else -> result.notImplemented()
                 }
+            }
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            BACKGROUND_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "sync" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    val wifiOnly = call.argument<Boolean>("wifiOnly") ?: true
+                    val chargingOnly = call.argument<Boolean>("chargingOnly") ?: false
+                    BackgroundScheduler.sync(
+                        applicationContext,
+                        enabled,
+                        wifiOnly,
+                        chargingOnly,
+                    )
+                    result.success(null)
+                }
+                "setForegroundBackupActive" -> {
+                    BackgroundScheduler.setForegroundBackupActive(
+                        call.argument<Boolean>("active") ?: false,
+                    )
+                    result.success(null)
+                }
+                else -> result.notImplemented()
             }
         }
         handleShareIntent(intent)

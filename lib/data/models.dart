@@ -6,6 +6,7 @@ class RDriveUser {
     required this.usedBytes,
     required this.reservedBytes,
     required this.createdAt,
+    this.avatarUpdatedAt,
   });
 
   final String id;
@@ -14,6 +15,9 @@ class RDriveUser {
   final int usedBytes;
   final int reservedBytes;
   final String createdAt;
+  final String? avatarUpdatedAt;
+
+  bool get hasAvatar => avatarUpdatedAt != null && avatarUpdatedAt!.isNotEmpty;
 
   factory RDriveUser.fromJson(Map<String, dynamic> json) {
     return RDriveUser(
@@ -23,6 +27,7 @@ class RDriveUser {
       usedBytes: _asInt(json['used_bytes']),
       reservedBytes: _asInt(json['reserved_bytes']),
       createdAt: json['created_at'] as String? ?? '',
+      avatarUpdatedAt: json['avatar_updated_at'] as String?,
     );
   }
 
@@ -33,6 +38,7 @@ class RDriveUser {
     'used_bytes': usedBytes,
     'reserved_bytes': reservedBytes,
     'created_at': createdAt,
+    'avatar_updated_at': avatarUpdatedAt,
   };
 }
 

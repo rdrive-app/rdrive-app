@@ -235,6 +235,66 @@ class ApiClient {
   Future<Map<String, dynamic>> me() async =>
       _map(await _request('GET', '/api/v1/auth/me'));
 
+  Future<Map<String, dynamic>> uploadAvatar({
+    required Uint8List bytes,
+    required String filename,
+  }) async {
+    final request = http.MultipartRequest('PUT', uri('/api/v1/auth/avatar'));
+    request.headers.addAll(authHeaders);
+    request.files.add(
+      http.MultipartFile.fromBytes('file', bytes, filename: filename),
+    );
+    http.StreamedResponse response;
+    try {
+      response = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 45));
+    } on TimeoutException {
+      throw const ApiException(0, 'timeout', '请求超时，请检查服务器地址与网络');
+    } catch (_) {
+      throw const ApiException(0, 'network', '无法连接服务器，请检查服务器地址与网络');
+    }
+    final text = await response.stream.bytesToString();
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw _errorFrom(response.statusCode, text);
+    }
+    if (text.isEmpty) return <String, dynamic>{};
+    try {
+      return _map(jsonDecode(text));
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+  }
+
+  Future<Map<String, dynamic>> deleteAvatar() async =>
+      _map(await _request('DELETE', '/api/v1/auth/avatar'));
+
+  Future<Uint8List> fetchAvatarBytes({int maxBytes = 6 * 1024 * 1024}) async {
+    final request = http.Request('GET', uri('/api/v1/auth/avatar'));
+    request.headers.addAll(authHeaders);
+    request.headers['Accept'] = 'image/*';
+    http.StreamedResponse response;
+    try {
+      response = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 30));
+    } on TimeoutException {
+      throw const ApiException(0, 'timeout', '请求超时，请检查服务器地址与网络');
+    } catch (_) {
+      throw const ApiException(0, 'network', '无法连接服务器，请检查服务器地址与网络');
+    }
+    if (response.statusCode != 200) {
+      final text = await response.stream.bytesToString();
+      throw _errorFrom(response.statusCode, text);
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in response.stream) {
+      builder.add(chunk);
+      if (builder.length >= maxBytes) break;
+    }
+    return builder.takeBytes();
+  }
+
   Future<Map<String, dynamic>> registerDevice({
     required String name,
     required String platform,

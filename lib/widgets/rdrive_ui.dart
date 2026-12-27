@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/rdrive_theme.dart';
@@ -558,6 +560,92 @@ class RDriveFilterChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class RDriveUserAvatar extends StatelessWidget {
+  const RDriveUserAvatar({
+    super.key,
+    required this.username,
+    this.bytes,
+    this.size = 44,
+    this.onTap,
+    this.loading = false,
+  });
+
+  final String username;
+  final Uint8List? bytes;
+  final double size;
+  final VoidCallback? onTap;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = RDriveColors.of(context);
+    final initial = username.trim().isEmpty
+        ? 'R'
+        : username.trim().characters.first.toUpperCase();
+    final fallback = Text(
+      initial,
+      style: TextStyle(
+        fontSize: size * 0.4,
+        fontWeight: FontWeight.w700,
+        color: colors.onAccent,
+      ),
+    );
+    final image = bytes;
+    final avatar = ClipOval(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: ColoredBox(
+          color: colors.accent,
+          child: Center(
+            child: image == null
+                ? fallback
+                : Image.memory(
+                    image,
+                    width: size,
+                    height: size,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, _, _) => fallback,
+                  ),
+          ),
+        ),
+      ),
+    );
+    final content = loading
+        ? Stack(
+            alignment: Alignment.center,
+            children: [
+              avatar,
+              Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.4),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: SizedBox(
+                  width: size * 0.34,
+                  height: size * 0.34,
+                  child: const CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          )
+        : avatar;
+    if (onTap == null) return content;
+    return RDrivePressable(
+      onTap: loading ? null : onTap,
+      scaleOnPress: 0.94,
+      child: content,
     );
   }
 }

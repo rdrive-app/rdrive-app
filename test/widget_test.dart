@@ -1,3 +1,6 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rdrive_app/screens/login_screen.dart';
@@ -9,6 +12,60 @@ import 'package:rdrive_app/widgets/rdrive_document_view.dart';
 import 'package:rdrive_app/widgets/rdrive_ui.dart';
 
 void main() {
+  testWidgets('image avatar fills the circle without an inset gap', (
+    tester,
+  ) async {
+    final png = await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.drawRect(
+        const Rect.fromLTWH(0, 0, 64, 64),
+        Paint()..color = const Color(0xFFFF0000),
+      );
+      final picture = recorder.endRecording();
+      final source = await picture.toImage(64, 64);
+      final data = await source.toByteData(format: ui.ImageByteFormat.png);
+      source.dispose();
+      picture.dispose();
+      return data!.buffer.asUint8List();
+    });
+    final key = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          backgroundColor: Colors.white,
+          body: Center(
+            child: RepaintBoundary(
+              key: key,
+              child: RDriveUserAvatar(username: 'owner', bytes: png, size: 100),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () => precacheImage(
+        MemoryImage(png!),
+        tester.element(find.byType(RDriveUserAvatar)),
+      ),
+    );
+    await tester.pump();
+    final boundary =
+        key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final capture = await tester.runAsync(() => boundary.toImage());
+    final data = await tester.runAsync(
+      () => capture!.toByteData(format: ui.ImageByteFormat.rawRgba),
+    );
+    final pixels = data!.buffer.asUint8List();
+    // Sample just inside the right edge at the horizontal midpoint: it must
+    // still be image red rather than a white/gray border gap.
+    final offset = (50 * 100 + 99) * 4;
+    expect(pixels[offset], greaterThan(240));
+    expect(pixels[offset + 1], lessThan(15));
+    expect(pixels[offset + 2], lessThan(15));
+    capture!.dispose();
+  });
+
   testWidgets(
     'login screen renders custom branding and validates empty input',
     (tester) async {

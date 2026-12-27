@@ -47,3 +47,9 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    implementation("androidx.work:work-runtime:2.11.2")
+    implementation("androidx.concurrent:concurrent-futures:1.1.0")
+    implementation("androidx.core:core-ktx:1.16.0")
+}

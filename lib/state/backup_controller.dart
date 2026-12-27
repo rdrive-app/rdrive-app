@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:battery_plus/battery_plus.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:photo_manager/photo_manager.dart';
@@ -188,7 +189,9 @@ class BackupController extends ChangeNotifier {
   Set<String> selectedAlbumIds = {};
   BackupJobSummary jobSummary = const BackupJobSummary();
   bool _running = false;
+  bool _backupPendingActive = false;
   bool _monitoring = false;
+  bool _photoChangeListening = false;
   bool _disposed = false;
   int _done = 0;
   int _total = 0;
@@ -203,6 +206,7 @@ class BackupController extends ChangeNotifier {
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
   StreamSubscription<BatteryState>? _batterySubscription;
   Timer? _retryTimer;
+  Timer? _mediaChangeTimer;
   VoidCallback? onUnauthorized;
 
   bool get running => _running;
@@ -214,7 +218,7 @@ class BackupController extends ChangeNotifier {
   String? get lastMessage => _lastMessage;
   double get progress => _total == 0 ? 0 : (_done / _total).clamp(0, 1);
 
-  Future<void> load() async {
+  Future<void> load({bool syncBackground = true}) async {
     preferences = await preferencesStore.load();
     final health = await _healthStore.load();
     lastScanAt = health.$1;
@@ -231,8 +235,14 @@ class BackupController extends ChangeNotifier {
     } catch (_) {
       jobSummary = const BackupJobSummary();
     }
-    unawaited(_background.sync(preferences));
+    if (syncBackground) {
+      unawaited(_background.sync(preferences));
+    }
     notifyListeners();
+  }
+
+  Future<void> stopBackgroundScheduling() {
+    return _background.sync(const BackupPreferences());
   }
 
   Future<void> updatePreferences(BackupPreferences value) async {
@@ -306,7 +316,7 @@ class BackupController extends ChangeNotifier {
   }
 
   void startMonitoring() {
-    if (_monitoring) return;
+    if (_monitoring || _disposed) return;
     _monitoring = true;
     try {
       _connectivitySubscription = Connectivity().onConnectivityChanged.listen(
@@ -317,18 +327,68 @@ class BackupController extends ChangeNotifier {
         (_) => unawaited(maybeAutoBackup()),
         onError: (_) {},
       );
+      PhotoManager.addChangeCallback(_onMediaChanged);
+      _photoChangeListening = true;
+      unawaited(_startPhotoChangeNotify());
     } catch (_) {
       // Foreground triggers still retry automatic backup.
     }
   }
 
-  Future<BackupGate> checkGate() async {
+  void stopMonitoring() {
+    _monitoring = false;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _mediaChangeTimer?.cancel();
+    _mediaChangeTimer = null;
+    unawaited(_connectivitySubscription?.cancel());
+    _connectivitySubscription = null;
+    unawaited(_batterySubscription?.cancel());
+    _batterySubscription = null;
+    if (_photoChangeListening) {
+      _photoChangeListening = false;
+      try {
+        PhotoManager.removeChangeCallback(_onMediaChanged);
+      } catch (_) {
+        // Ignore plugin teardown failures.
+      }
+      unawaited(_stopPhotoChangeNotify());
+    }
+  }
+
+  Future<void> _startPhotoChangeNotify() async {
+    try {
+      await PhotoManager.startChangeNotify();
+    } catch (_) {
+      // Media change events are an optimization ahead of scheduled checks.
+    }
+  }
+
+  Future<void> _stopPhotoChangeNotify() async {
+    try {
+      await PhotoManager.stopChangeNotify();
+    } catch (_) {
+      // The media change channel may be unavailable during teardown.
+    }
+  }
+
+  void _onMediaChanged(MethodCall call) {
+    if (_disposed) return;
+    _mediaChangeTimer?.cancel();
+    _mediaChangeTimer = Timer(const Duration(seconds: 2), () {
+      if (!_disposed) unawaited(maybeAutoBackup());
+    });
+  }
+
+  Future<BackupGate> checkGate({bool checkPermission = true}) async {
     if (!preferences.autoBackupEnabled) {
       return const BackupGate(BackupGateStatus.disabled);
     }
-    final permission = await photos.currentPermission();
-    if (!permission.hasAccess) {
-      return const BackupGate(BackupGateStatus.waitingPermission, '等待相册访问权限');
+    if (checkPermission) {
+      final permission = await photos.currentPermission();
+      if (!permission.hasAccess) {
+        return const BackupGate(BackupGateStatus.waitingPermission, '等待相册访问权限');
+      }
     }
 
     var waitingWifi = false;
@@ -367,7 +427,11 @@ class BackupController extends ChangeNotifier {
   }
 
   Future<void> maybeAutoBackup() async {
-    if (!preferences.autoBackupEnabled ||
+    final lifecycleState = WidgetsBinding.instance.lifecycleState;
+    if (_disposed ||
+        (lifecycleState != null &&
+            lifecycleState != AppLifecycleState.resumed) ||
+        !preferences.autoBackupEnabled ||
         preferences.backupPaused ||
         _running) {
       return;
@@ -379,7 +443,46 @@ class BackupController extends ChangeNotifier {
     await backupPending(automatic: true);
   }
 
-  Future<BackupRunResult> backupPending({bool automatic = false}) async {
+  Future<BackupRunResult> backupPending({
+    bool automatic = false,
+    bool foreground = true,
+    bool checkPermission = true,
+  }) async {
+    if (_backupPendingActive) {
+      return const BackupRunResult(
+        succeeded: 0,
+        failed: 0,
+        skipped: 0,
+        message: '备份正在进行中',
+      );
+    }
+    _backupPendingActive = true;
+    if (!foreground) {
+      try {
+        return await _backupPending(
+          automatic: automatic,
+          checkPermission: checkPermission,
+        );
+      } finally {
+        _backupPendingActive = false;
+      }
+    }
+    try {
+      await _background.setForegroundBackupActive(true);
+      return await _backupPending(
+        automatic: automatic,
+        checkPermission: checkPermission,
+      );
+    } finally {
+      _backupPendingActive = false;
+      await _background.setForegroundBackupActive(false);
+    }
+  }
+
+  Future<BackupRunResult> _backupPending({
+    bool automatic = false,
+    bool checkPermission = true,
+  }) async {
     if (automatic && preferences.backupPaused) {
       return const BackupRunResult(
         succeeded: 0,
@@ -396,17 +499,19 @@ class BackupController extends ChangeNotifier {
         message: '备份正在进行中',
       );
     }
-    final permission = await photos.currentPermission();
-    if (!permission.hasAccess) {
-      const message = '请先允许访问相册';
-      _lastMessage = message;
-      notifyListeners();
-      return const BackupRunResult(
-        succeeded: 0,
-        failed: 0,
-        skipped: 0,
-        message: message,
-      );
+    if (checkPermission) {
+      final permission = await photos.currentPermission();
+      if (!permission.hasAccess) {
+        const message = '请先允许访问相册';
+        _lastMessage = message;
+        notifyListeners();
+        return const BackupRunResult(
+          succeeded: 0,
+          failed: 0,
+          skipped: 0,
+          message: message,
+        );
+      }
     }
 
     final collection = await _collectPending();
@@ -1292,10 +1397,7 @@ class BackupController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _retryTimer?.cancel();
-    _retryTimer = null;
-    unawaited(_connectivitySubscription?.cancel());
-    unawaited(_batterySubscription?.cancel());
+    stopMonitoring();
     super.dispose();
   }
 }

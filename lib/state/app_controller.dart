@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -23,6 +24,7 @@ class AppController extends ChangeNotifier {
     LocalDatabase? db,
     ViewPreferencesStore? viewPreferences,
     BackupPreferencesStore? backupPreferencesStore,
+    this.closeDatabaseOnDispose = true,
   }) : api = api ?? ApiClient(),
        authStore = authStore ?? AuthStore(),
        viewPreferences = viewPreferences ?? ViewPreferencesStore(),
@@ -55,6 +57,7 @@ class AppController extends ChangeNotifier {
   final ViewPreferencesStore viewPreferences;
   final BackupPreferencesStore backupPreferencesStore;
   final LocalDatabase db;
+  final bool closeDatabaseOnDispose;
   late final NetworkRouter networkRouter;
   late final MediaCacheService mediaCache = MediaCacheService();
   late final FileRepository files;
@@ -66,6 +69,9 @@ class AppController extends ChangeNotifier {
 
   AppPhase phase = AppPhase.booting;
   RDriveUser? user;
+  Uint8List? avatarBytes;
+  String? _avatarVersion;
+  Future<void>? _avatarLoad;
   String serverUrl = ApiClient.defaultServerUrl;
   ThemeMode themeMode = ThemeMode.system;
   FilesViewMode filesViewMode = FilesViewMode.list;
@@ -76,7 +82,9 @@ class AppController extends ChangeNotifier {
     if (_booted) return;
     _booted = true;
     final viewModeFuture = viewPreferences.loadFilesViewMode();
-    final backupPreferencesFuture = backup.load();
+    final backupPreferencesFuture = backup.load(
+      syncBackground: startAutomation,
+    );
     final snapshot = await authStore.load(
       preferDeviceCredential: !startAutomation,
     );
@@ -177,6 +185,10 @@ class AppController extends ChangeNotifier {
     await authStore.clearSession();
     await authStore.clearDeviceCredential();
     user = null;
+    avatarBytes = null;
+    _avatarVersion = null;
+    _avatarLoad = null;
+    await backup.stopBackgroundScheduling();
     phase = AppPhase.loggedOut;
     notifyListeners();
   }
@@ -204,10 +216,74 @@ class AppController extends ChangeNotifier {
           Map<String, dynamic>.from(data['user'] as Map),
         );
         notifyListeners();
+        unawaited(refreshAvatar());
       }
     } catch (_) {
       // Keep the cached user snapshot when offline.
     }
+  }
+
+  Future<void> refreshAvatar({bool force = false}) async {
+    final current = user;
+    final version = current?.avatarUpdatedAt;
+    if (current == null || version == null || version.isEmpty) {
+      final changed = avatarBytes != null || _avatarVersion != null;
+      avatarBytes = null;
+      _avatarVersion = null;
+      if (changed) notifyListeners();
+      return;
+    }
+    if (!force && _avatarVersion == version && avatarBytes != null) return;
+    final running = _avatarLoad;
+    if (!force && running != null) return running;
+    final future = _loadAvatar(version);
+    _avatarLoad = future;
+    await future;
+  }
+
+  Future<void> _loadAvatar(String version) async {
+    try {
+      final bytes = await api.fetchAvatarBytes();
+      if (user?.avatarUpdatedAt != version) return;
+      avatarBytes = bytes;
+      _avatarVersion = version;
+      notifyListeners();
+    } catch (_) {
+      // Keep the letter avatar fallback when loading fails.
+    } finally {
+      _avatarLoad = null;
+    }
+  }
+
+  Future<void> uploadAvatar({
+    required Uint8List bytes,
+    required String filename,
+  }) async {
+    final data = await api.uploadAvatar(bytes: bytes, filename: filename);
+    final userMap = data['user'];
+    if (userMap is! Map) {
+      throw const ApiException(0, 'bad_response', '服务器返回了无法识别的用户信息');
+    }
+    final updated = RDriveUser.fromJson(Map<String, dynamic>.from(userMap));
+    user = updated;
+    avatarBytes = bytes;
+    _avatarVersion = updated.avatarUpdatedAt;
+    notifyListeners();
+    await authStore.updateUser(updated);
+  }
+
+  Future<void> deleteAvatar() async {
+    final data = await api.deleteAvatar();
+    final userMap = data['user'];
+    if (userMap is! Map) {
+      throw const ApiException(0, 'bad_response', '服务器返回了无法识别的用户信息');
+    }
+    final updated = RDriveUser.fromJson(Map<String, dynamic>.from(userMap));
+    user = updated;
+    avatarBytes = null;
+    _avatarVersion = null;
+    notifyListeners();
+    await authStore.updateUser(updated);
   }
 
   void handleUnauthorized() {
@@ -216,12 +292,16 @@ class AppController extends ChangeNotifier {
     api.setToken(null);
     api.setVaultToken(null);
     user = null;
+    avatarBytes = null;
+    _avatarVersion = null;
+    _avatarLoad = null;
     phase = AppPhase.loggedOut;
     if (_usingDeviceCredential) {
       unawaited(authStore.clearDeviceCredential());
     } else {
       unawaited(authStore.clearSession());
     }
+    unawaited(backup.stopBackgroundScheduling());
     notifyListeners();
   }
 
@@ -266,7 +346,15 @@ class AppController extends ChangeNotifier {
   Future<void> _forceLoggedOut() async {
     api.setToken(null);
     user = null;
-    await authStore.clearSession();
+    avatarBytes = null;
+    _avatarVersion = null;
+    _avatarLoad = null;
+    if (_usingDeviceCredential) {
+      await authStore.clearDeviceCredential();
+    } else {
+      await authStore.clearSession();
+    }
+    await backup.stopBackgroundScheduling();
     phase = AppPhase.loggedOut;
     notifyListeners();
   }
@@ -277,7 +365,9 @@ class AppController extends ChangeNotifier {
     networkRouter.dispose();
     backup.dispose();
     api.dispose();
-    unawaited(db.close());
+    if (closeDatabaseOnDispose) {
+      unawaited(db.close());
+    }
     super.dispose();
   }
 }

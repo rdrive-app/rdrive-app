@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/backup_preferences.dart';
@@ -10,6 +12,7 @@ import '../theme/rdrive_icons.dart';
 import '../utils/formatters.dart';
 import '../widgets/rdrive_sheets.dart';
 import '../widgets/rdrive_ui.dart';
+import 'avatar_crop_screen.dart';
 import 'endpoint_settings_screen.dart';
 import 'sync_albums_screen.dart';
 import 'sync_center_screen.dart';
@@ -26,12 +29,67 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   AppController get _controller => widget.controller;
   int? _cacheBytes;
+  bool _avatarBusy = false;
 
   @override
   void initState() {
     super.initState();
     unawaited(_controller.backup.maybeAutoBackup());
     unawaited(_loadCacheUsage());
+    unawaited(_controller.refreshAvatar());
+  }
+
+  Future<void> _pickAvatar() async {
+    if (_avatarBusy) return;
+    try {
+      final picked = await FilePicker.pickFile(type: FileType.image);
+      if (picked == null || !mounted) return;
+      final size = picked.lengthSync() ?? await picked.length();
+      if (!mounted) return;
+      if (size != null && size > 5 * 1024 * 1024) {
+        showRDriveToast(context, '头像不能超过 5 MB', error: true);
+        return;
+      }
+      final Uint8List bytes = await picked.readAsBytes();
+      if (bytes.isEmpty) {
+        throw StateError('无法读取图片内容');
+      }
+      if (bytes.length > 5 * 1024 * 1024) {
+        if (mounted) showRDriveToast(context, '头像不能超过 5 MB', error: true);
+        return;
+      }
+      if (!mounted) return;
+      final cropped = await AvatarCropScreen.show(context, bytes);
+      if (cropped == null || !mounted) return;
+      setState(() => _avatarBusy = true);
+      await _controller.uploadAvatar(bytes: cropped, filename: 'avatar.png');
+      if (mounted) showRDriveToast(context, '头像已更新');
+    } catch (error) {
+      if (mounted) showRDriveToast(context, '头像更新失败：$error', error: true);
+    } finally {
+      if (mounted) setState(() => _avatarBusy = false);
+    }
+  }
+
+  Future<void> _removeAvatar() async {
+    if (_avatarBusy) return;
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '移除头像',
+      message: '移除后将恢复为默认字母头像。',
+      confirmLabel: '移除',
+      destructive: true,
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _avatarBusy = true);
+    try {
+      await _controller.deleteAvatar();
+      if (mounted) showRDriveToast(context, '头像已移除');
+    } catch (error) {
+      if (mounted) showRDriveToast(context, '移除头像失败：$error', error: true);
+    } finally {
+      if (mounted) setState(() => _avatarBusy = false);
+    }
   }
 
   Future<void> _loadCacheUsage() async {
@@ -157,25 +215,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             children: [
                               Row(
                                 children: [
-                                  Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: colors.accent,
-                                      borderRadius: BorderRadius.circular(13),
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: Text(
-                                      (user?.username.isNotEmpty ?? false)
-                                          ? user!.username.characters.first
-                                                .toUpperCase()
-                                          : 'R',
-                                      style: TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w700,
-                                        color: colors.onAccent,
+                                  Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      RDriveUserAvatar(
+                                        username: user?.username ?? '',
+                                        bytes: _controller.avatarBytes,
+                                        size: 48,
+                                        loading: _avatarBusy,
+                                        onTap: _pickAvatar,
                                       ),
-                                    ),
+                                      if (!_avatarBusy)
+                                        Positioned(
+                                          right: -2,
+                                          bottom: -2,
+                                          child: IgnorePointer(
+                                            child: Container(
+                                              width: 18,
+                                              height: 18,
+                                              decoration: BoxDecoration(
+                                                color: colors.primary,
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: colors.card,
+                                                  width: 2,
+                                                ),
+                                              ),
+                                              alignment: Alignment.center,
+                                              child: Icon(
+                                                PhosphorIconsRegular
+                                                    .pencilSimple,
+                                                size: 9,
+                                                color: colors.onPrimary,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
@@ -210,6 +286,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     label: '已连接',
                                     icon: PhosphorIconsRegular.shieldCheck,
                                   ),
+                                  if (user?.hasAvatar ?? false) ...[
+                                    const SizedBox(width: 2),
+                                    RDriveIconButton(
+                                      icon: PhosphorIconsRegular.trash,
+                                      tooltip: '移除头像',
+                                      size: 30,
+                                      iconSize: 16,
+                                      color: colors.mutedForeground,
+                                      onPressed: _avatarBusy
+                                          ? null
+                                          : _removeAvatar,
+                                    ),
+                                  ],
                                 ],
                               ),
                               const SizedBox(height: 16),

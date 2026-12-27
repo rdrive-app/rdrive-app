@@ -46,7 +46,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      widget.controller.backup.stopMonitoring();
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
+      widget.controller.backup.startMonitoring();
       unawaited(widget.controller.networkRouter.refresh());
       unawaited(widget.controller.backup.maybeAutoBackup());
       unawaited(_consumePendingShareFiles());
