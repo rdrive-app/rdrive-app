@@ -1,10 +1,11 @@
 import 'dart:typed_data';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:rdrive_app/widgets/rdrive_material.dart';
 
 import '../theme/rdrive_theme.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
+import '../l10n/rdrive_strings.dart';
 
 class RDrivePressable extends StatefulWidget {
   const RDrivePressable({
@@ -238,7 +239,7 @@ class RDriveIconButton extends StatelessWidget {
       ),
     );
     if (tooltip == null) return button;
-    return Tooltip(message: tooltip!, child: button);
+    return Tooltip(message: RDriveStrings.translate(tooltip!), child: button);
   }
 }
 
@@ -351,7 +352,9 @@ class _RDriveTextFieldState extends State<RDriveTextField> {
           enabledBorder: InputBorder.none,
           focusedBorder: InputBorder.none,
           disabledBorder: InputBorder.none,
-          hintText: widget.hintText,
+          hintText: widget.hintText == null
+              ? null
+              : RDriveStrings.translate(widget.hintText!),
           hintStyle: TextStyle(
             fontSize: widget.fontSize ?? 14,
             fontWeight: FontWeight.w400,

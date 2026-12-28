@@ -2,6 +2,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/rdrive_strings.dart';
 import '../theme/rdrive_colors.dart';
 import 'rdrive_ui.dart';
 
@@ -105,7 +106,7 @@ class MediaActionButton extends StatelessWidget {
       enabled: enabled,
       label: tooltip,
       child: Tooltip(
-        message: tooltip,
+        message: RDriveStrings.translate(tooltip),
         child: Opacity(
           opacity: onTap == null ? 0.36 : 1,
           child: RDrivePressable(

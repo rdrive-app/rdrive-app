@@ -1,0 +1,322 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'english_strings.dart';
+
+enum RDriveLanguage { zhHans, en }
+
+extension RDriveLanguageInfo on RDriveLanguage {
+  Locale get locale => switch (this) {
+    RDriveLanguage.zhHans => const Locale('zh', 'CN'),
+    RDriveLanguage.en => const Locale('en'),
+  };
+
+  String get storageValue => switch (this) {
+    RDriveLanguage.zhHans => 'zh',
+    RDriveLanguage.en => 'en',
+  };
+}
+
+RDriveLanguage languageFromStorage(String? value) {
+  return value == 'en' ? RDriveLanguage.en : RDriveLanguage.zhHans;
+}
+
+class RDriveStrings {
+  static RDriveLanguage language = RDriveLanguage.zhHans;
+
+  static String translate(String source) {
+    if (language == RDriveLanguage.zhHans) return source;
+    final exact = englishStrings[source];
+    if (exact != null) return exact;
+    for (final rule in _patterns) {
+      final match = rule.pattern.firstMatch(source);
+      if (match != null) return rule.render(match);
+    }
+    return source;
+  }
+}
+
+class _TranslationRule {
+  const _TranslationRule(this.pattern, this.render);
+
+  final RegExp pattern;
+  final String Function(RegExpMatch match) render;
+}
+
+String _plural(int count, String singular, [String? plural]) {
+  return '$count ${count == 1 ? singular : (plural ?? '${singular}s')}';
+}
+
+final List<_TranslationRule> _patterns = [
+  _TranslationRule(
+    RegExp(r'^(.+) 已跳过$'),
+    (match) => '${match.group(1)} skipped',
+  ),
+  _TranslationRule(
+    RegExp(r'^正在上传 (.+)$'),
+    (match) => 'Uploading ${match.group(1)}',
+  ),
+  _TranslationRule(
+    RegExp(r'^已上传 (\d+) 张图片$'),
+    (match) => 'Uploaded ${_plural(int.parse(match.group(1)!), 'image')}',
+  ),
+  _TranslationRule(
+    RegExp(r'^已永久删除 (\d+) 个项目$'),
+    (match) =>
+        'Permanently deleted ${_plural(int.parse(match.group(1)!), 'item')}',
+  ),
+  _TranslationRule(
+    RegExp(r'^已将 (\d+) 个项目移入回收站$'),
+    (match) => 'Moved ${_plural(int.parse(match.group(1)!), 'item')} to Trash',
+  ),
+  _TranslationRule(
+    RegExp(r'^已将 (\d+) 项加入集合$'),
+    (match) =>
+        'Added ${_plural(int.parse(match.group(1)!), 'item')} to the collection',
+  ),
+  _TranslationRule(
+    RegExp(r'^已从集合移除，原文件保持不变$'),
+    (match) => 'Removed from the collection; original files are unchanged',
+  ),
+  _TranslationRule(
+    RegExp(r'^正在处理 (\d+) / (\d+)$'),
+    (match) => 'Processing ${match.group(1)} / ${match.group(2)}',
+  ),
+  _TranslationRule(
+    RegExp(r'^正在备份 (\d+) / (\d+)$'),
+    (match) => 'Backing up ${match.group(1)} / ${match.group(2)}',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 项待处理$'),
+    (match) => '${_plural(int.parse(match.group(1)!), 'item')} pending',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 项失败或待处理$'),
+    (match) =>
+        '${_plural(int.parse(match.group(1)!), 'item')} failed or pending',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 个相册$'),
+    (match) => _plural(int.parse(match.group(1)!), 'album'),
+  ),
+  _TranslationRule(RegExp(r'^已用 (.+)$'), (match) => '${match.group(1)} used'),
+  _TranslationRule(
+    RegExp(r'^有效期至 (.+)$'),
+    (match) => 'Expires ${match.group(1)}',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 分钟前$'),
+    (match) => '${_plural(int.parse(match.group(1)!), 'minute')} ago',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 小时前$'),
+    (match) => '${_plural(int.parse(match.group(1)!), 'hour')} ago',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 天前$'),
+    (match) => '${_plural(int.parse(match.group(1)!), 'day')} ago',
+  ),
+  _TranslationRule(
+    RegExp(r'^(.+) 已复制$'),
+    (match) => '${RDriveStrings.translate(match.group(1)!)} copied',
+  ),
+  _TranslationRule(
+    RegExp(r'^正在存入私密空间 (.+)$'),
+    (match) => 'Saving to vault: ${match.group(1)}',
+  ),
+  _TranslationRule(
+    RegExp(r'^(.+) · (\d+) 秒$'),
+    (match) =>
+        '${RDriveStrings.translate(match.group(1)!)} · ${match.group(2)} seconds',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 项$'),
+    (match) => _plural(int.parse(match.group(1)!), 'item'),
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 个项目$'),
+    (match) => _plural(int.parse(match.group(1)!), 'item'),
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 个文件$'),
+    (match) => _plural(int.parse(match.group(1)!), 'file'),
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 个工作$'),
+    (match) => _plural(int.parse(match.group(1)!), 'item'),
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 个地点$'),
+    (match) => _plural(int.parse(match.group(1)!), 'place'),
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 组重复引用$'),
+    (match) =>
+        '${_plural(int.parse(match.group(1)!), 'group')} of duplicate references',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 组 · 多余 (\d+) 个入口$'),
+    (match) =>
+        '${_plural(int.parse(match.group(1)!), 'group')} · ${match.group(2)} extra entries',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 个相同内容$'),
+    (match) =>
+        '${match.group(1)} identical ${int.parse(match.group(1)!) == 1 ? 'file' : 'files'}',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 个已选相册不可用$'),
+    (match) =>
+        '${_plural(int.parse(match.group(1)!), 'selected album')} unavailable',
+  ),
+  _TranslationRule(
+    RegExp(r'^另有 (\d+) 项$'),
+    (match) => _plural(int.parse(match.group(1)!), 'more item'),
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 项已备份，将跳过$'),
+    (match) =>
+        '${_plural(int.parse(match.group(1)!), 'item')} already backed up and will be skipped',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 个相册引用尚未完成$'),
+    (match) =>
+        '${_plural(int.parse(match.group(1)!), 'album reference')} not yet complete',
+  ),
+  _TranslationRule(
+    RegExp(r'^已备份 (\d+) 项$'),
+    (match) => '${_plural(int.parse(match.group(1)!), 'item')} backed up',
+  ),
+  _TranslationRule(
+    RegExp(r'^备份结束：成功 (\d+) 项，失败 (\d+) 项$'),
+    (match) =>
+        'Backup finished: ${match.group(1)} succeeded, ${match.group(2)} failed',
+  ),
+  _TranslationRule(
+    RegExp(r'^备份失败：(\d+) 项未完成$'),
+    (match) =>
+        'Backup failed: ${_plural(int.parse(match.group(1)!), 'item')} incomplete',
+  ),
+  _TranslationRule(
+    RegExp(r'^有 (\d+) 项备份等待重试或需处理$'),
+    (match) =>
+        '${_plural(int.parse(match.group(1)!), 'item')} waiting to retry or requiring attention',
+  ),
+  _TranslationRule(
+    RegExp(r'^正在备份 (\d+) / (\d+)$'),
+    (match) => 'Backing up ${match.group(1)} / ${match.group(2)}',
+  ),
+  _TranslationRule(
+    RegExp(r'^正在处理 (\d+) / (\d+)$'),
+    (match) => 'Processing ${match.group(1)} / ${match.group(2)}',
+  ),
+  _TranslationRule(
+    RegExp(r'^正在上传 (\d+)%$'),
+    (match) => 'Uploading ${match.group(1)}%',
+  ),
+  _TranslationRule(
+    RegExp(r'^正在下载 (\d+)%$'),
+    (match) => 'Downloading ${match.group(1)}%',
+  ),
+  _TranslationRule(
+    RegExp(r'^上传中 (\d+)%$'),
+    (match) => 'Uploading ${match.group(1)}%',
+  ),
+  _TranslationRule(
+    RegExp(r'^下载中 (\d+)%$'),
+    (match) => 'Downloading ${match.group(1)}%',
+  ),
+  _TranslationRule(
+    RegExp(r'^下载 (\d+)%$'),
+    (match) => 'Download ${match.group(1)}%',
+  ),
+  _TranslationRule(RegExp(r'^上传 (.+)$'), (match) => 'Upload ${match.group(1)}'),
+  _TranslationRule(
+    RegExp(r'^已加入上传队列 · (\d+) 个文件$'),
+    (match) =>
+        'Added ${_plural(int.parse(match.group(1)!), 'file')} to the upload queue',
+  ),
+  _TranslationRule(
+    RegExp(r'^已加入下载队列 · (\d+) 个文件$'),
+    (match) =>
+        'Added ${_plural(int.parse(match.group(1)!), 'file')} to the download queue',
+  ),
+  _TranslationRule(
+    RegExp(r'^已存入私密空间 · (\d+) 个文件$'),
+    (match) =>
+        '${_plural(int.parse(match.group(1)!), 'file')} saved to the vault',
+  ),
+  _TranslationRule(
+    RegExp(r'^已缓存 (\d+) 个文件 · (.+)$'),
+    (match) =>
+        '${_plural(int.parse(match.group(1)!), 'file')} cached · ${match.group(2)}',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 个文件 · (.+)$'),
+    (match) =>
+        '${_plural(int.parse(match.group(1)!), 'file')} · ${match.group(2)}',
+  ),
+  _TranslationRule(
+    RegExp(r'^本机 (\d+) 项 · 已备份 (\d+) 项$'),
+    (match) =>
+        'Local: ${_plural(int.parse(match.group(1)!), 'item')} · ${match.group(2)} backed up',
+  ),
+  _TranslationRule(
+    RegExp(r'^云端媒体 (\d+) 项$'),
+    (match) => 'Cloud media: ${_plural(int.parse(match.group(1)!), 'item')}',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 项 · 统计中…$'),
+    (match) => '${_plural(int.parse(match.group(1)!), 'item')} · counting…',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 项 · 已备份 (\d+) · 待备份 (\d+)$'),
+    (match) =>
+        '${_plural(int.parse(match.group(1)!), 'item')} · ${match.group(2)} backed up · ${match.group(3)} pending',
+  ),
+  _TranslationRule(
+    RegExp(r'^已选 (\d+) 项$'),
+    (match) => '${match.group(1)} selected',
+  ),
+  _TranslationRule(
+    RegExp(r'^最早下载 (\d+) 次$'),
+    (match) => 'Up to ${match.group(1)} downloads',
+  ),
+  _TranslationRule(
+    RegExp(r'^最多下载 (\d+) 次$'),
+    (match) => 'Up to ${match.group(1)} downloads',
+  ),
+  _TranslationRule(
+    RegExp(r'^有效至 (.+)$'),
+    (match) => 'Expires ${match.group(1)}',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+)月(\d+)日$'),
+    (match) => '${match.group(1)}/${match.group(2)}',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+)年(\d+)月(\d+)日$'),
+    (match) => '${match.group(1)}-${match.group(2)}-${match.group(3)}',
+  ),
+  _TranslationRule(
+    RegExp(r'^等效 (.+) mm$'),
+    (match) => '35mm equivalent ${match.group(1)} mm',
+  ),
+  _TranslationRule(
+    RegExp(r'^(.+) / 份$'),
+    (match) => '${match.group(1)} / copy',
+  ),
+  _TranslationRule(
+    RegExp(r'^将清空 (\d+) 个离线文件，云端文件不受影响。$'),
+    (match) =>
+        'Clear ${_plural(int.parse(match.group(1)!), 'offline file')}? Cloud files are unaffected.',
+  ),
+  _TranslationRule(
+    RegExp(r'^将永久删除回收站中的 (\d+) 个项目，且无法恢复。$'),
+    (match) =>
+        'Permanently delete ${_plural(int.parse(match.group(1)!), 'item')} from Trash? This cannot be undone.',
+  ),
+  _TranslationRule(
+    RegExp(r'^(.+)：(.+)$'),
+    (match) => '${RDriveStrings.translate(match.group(1)!)}: ${match.group(2)}',
+  ),
+];

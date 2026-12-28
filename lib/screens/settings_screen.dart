@@ -2,9 +2,10 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:rdrive_app/widgets/rdrive_material.dart';
 
 import '../data/backup_preferences.dart';
+import '../l10n/rdrive_strings.dart';
 import '../services/network_router.dart';
 import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
@@ -622,6 +623,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ][index],
                             );
                           },
+                        ),
+                        const SizedBox(height: 20),
+                        const RDriveSectionTitle('语言'),
+                        RDriveSegment(
+                          options: const ['简体中文', 'English'],
+                          index: _controller.language == RDriveLanguage.en
+                              ? 1
+                              : 0,
+                          onChanged: (index) => unawaited(
+                            _controller.setLanguage(
+                              index == 1
+                                  ? RDriveLanguage.en
+                                  : RDriveLanguage.zhHans,
+                            ),
+                          ),
                         ),
                         const SizedBox(height: 20),
                         const RDriveSectionTitle('关于'),

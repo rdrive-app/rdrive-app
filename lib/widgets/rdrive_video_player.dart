@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:better_native_video_player/better_native_video_player.dart';
 import 'package:better_native_video_player/cast.dart' as nvp_cast;
-import 'package:material_ui/material_ui.dart';
+import 'package:rdrive_app/widgets/rdrive_material.dart';
 
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';

@@ -3,7 +3,7 @@ import 'package:flutter_highlight/themes/atom-one-dark.dart';
 import 'package:flutter_highlight/themes/github.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
-import 'package:material_ui/material_ui.dart';
+import 'package:rdrive_app/widgets/rdrive_material.dart';
 
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';

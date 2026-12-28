@@ -10,6 +10,7 @@ import '../data/local_database.dart';
 import '../data/models.dart';
 import '../data/repositories.dart';
 import '../data/view_preferences.dart';
+import '../l10n/rdrive_strings.dart';
 import '../services/network_router.dart';
 import '../services/media_cache_service.dart';
 import 'backup_controller.dart';
@@ -74,6 +75,7 @@ class AppController extends ChangeNotifier {
   Future<void>? _avatarLoad;
   String serverUrl = ApiClient.defaultServerUrl;
   ThemeMode themeMode = ThemeMode.system;
+  RDriveLanguage language = RDriveLanguage.zhHans;
   FilesViewMode filesViewMode = FilesViewMode.list;
   bool _booted = false;
   bool _usingDeviceCredential = false;
@@ -93,6 +95,8 @@ class AppController extends ChangeNotifier {
     await backupPreferencesFuture;
     serverUrl = snapshot.serverUrl;
     themeMode = snapshot.themeMode;
+    language = snapshot.language;
+    RDriveStrings.language = language;
     user = snapshot.user;
     api.configure(baseUrl: serverUrl, token: snapshot.token);
     networkRouter.allowPermissionPrompt = startAutomation;
@@ -198,6 +202,14 @@ class AppController extends ChangeNotifier {
     themeMode = mode;
     notifyListeners();
     await authStore.saveThemeMode(mode);
+  }
+
+  Future<void> setLanguage(RDriveLanguage value) async {
+    if (language == value) return;
+    language = value;
+    RDriveStrings.language = value;
+    notifyListeners();
+    await authStore.saveLanguage(value);
   }
 
   Future<void> setFilesViewMode(FilesViewMode mode) async {

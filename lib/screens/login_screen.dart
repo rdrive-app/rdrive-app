@@ -1,6 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:rdrive_app/widgets/rdrive_material.dart';
 
 import '../data/api_client.dart';
+import '../l10n/rdrive_strings.dart';
 import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
@@ -101,9 +102,25 @@ class _LoginScreenState extends State<LoginScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Align(
-                          alignment: Alignment.centerLeft,
-                          child: RDriveBrandMark(size: 54),
+                        Row(
+                          children: [
+                            const RDriveBrandMark(size: 54),
+                            const Spacer(),
+                            RDriveButton(
+                              label:
+                                  widget.controller.language ==
+                                      RDriveLanguage.en
+                                  ? '简体中文'
+                                  : 'English',
+                              compact: true,
+                              variant: RDriveButtonVariant.secondary,
+                              onPressed: () => widget.controller.setLanguage(
+                                widget.controller.language == RDriveLanguage.en
+                                    ? RDriveLanguage.zhHans
+                                    : RDriveLanguage.en,
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 18),
                         Text(

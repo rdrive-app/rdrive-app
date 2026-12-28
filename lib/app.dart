@@ -1,9 +1,10 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:rdrive_app/widgets/rdrive_material.dart';
 
 import 'screens/home_shell.dart';
 import 'screens/login_screen.dart';
+import 'l10n/rdrive_strings.dart';
 import 'state/app_controller.dart';
 import 'theme/rdrive_colors.dart';
 import 'theme/rdrive_theme.dart';
@@ -49,6 +50,9 @@ class _RDriveAppState extends State<RDriveApp> {
           theme: RDriveTheme.light(),
           darkTheme: RDriveTheme.dark(),
           themeMode: _controller.themeMode,
+          locale: _controller.language.locale,
+          supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: switch (_controller.phase) {
             AppPhase.booting => const _SplashScreen(),
             AppPhase.loggedOut => LoginScreen(controller: _controller),

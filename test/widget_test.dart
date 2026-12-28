@@ -4,7 +4,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rdrive_app/app.dart';
 import 'package:rdrive_app/data/api_client.dart';
+import 'package:rdrive_app/l10n/rdrive_strings.dart';
 import 'package:rdrive_app/screens/login_screen.dart';
 import 'package:rdrive_app/state/app_controller.dart';
 import 'package:rdrive_app/theme/rdrive_colors.dart';
@@ -12,6 +14,7 @@ import 'package:rdrive_app/theme/rdrive_icons.dart';
 import 'package:rdrive_app/theme/rdrive_theme.dart';
 import 'package:rdrive_app/widgets/rdrive_document_view.dart';
 import 'package:rdrive_app/widgets/rdrive_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets('image avatar fills the circle without an inset gap', (
@@ -108,7 +111,7 @@ void main() {
       await tester.enterText(fields.at(0), 'http://127.0.0.1:2778');
       await tester.enterText(fields.at(1), 'owner');
       await tester.enterText(fields.at(2), 'wrong-password');
-      final button = find.byType(RDriveButton);
+      final button = find.widgetWithText(RDriveButton, '登录');
       final buttonRect = tester.getRect(button);
 
       await tester.tap(find.text('登录'));
@@ -192,6 +195,28 @@ void main() {
     await tester.tap(find.text('我的空间'));
     await tester.pump();
     expect(tapped, 1);
+  });
+
+  testWidgets('language switch updates login and persists the choice', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController()..phase = AppPhase.loggedOut;
+    addTearDown(() {
+      RDriveStrings.language = RDriveLanguage.zhHans;
+      controller.dispose();
+    });
+    await tester.pumpWidget(RDriveApp(controller: controller));
+    expect(find.text('登录'), findsOneWidget);
+
+    await tester.tap(find.text('English'));
+    await tester.pump();
+
+    expect(RDriveStrings.language, RDriveLanguage.en);
+    expect(find.text('Sign in'), findsOneWidget);
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getString('rdrive_language'), 'en');
+    expect(RDriveStrings.translate('已上传 3 张图片'), 'Uploaded 3 images');
   });
 
   test('light and dark themes expose the rdrive design tokens', () {

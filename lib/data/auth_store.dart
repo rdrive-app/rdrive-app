@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_client.dart';
 import 'models.dart';
+import '../l10n/rdrive_strings.dart';
 
 class AuthSnapshot {
   const AuthSnapshot({
@@ -13,6 +14,7 @@ class AuthSnapshot {
     required this.token,
     required this.user,
     required this.themeMode,
+    required this.language,
     this.usesDeviceCredential = false,
   });
 
@@ -20,6 +22,7 @@ class AuthSnapshot {
   final String? token;
   final RDriveUser? user;
   final ThemeMode themeMode;
+  final RDriveLanguage language;
   final bool usesDeviceCredential;
 }
 
@@ -31,6 +34,7 @@ class AuthStore {
   static const _serverKey = 'rdrive_server_url';
   static const _userKey = 'rdrive_user_json';
   static const _themeKey = 'rdrive_theme_mode';
+  static const _languageKey = 'rdrive_language';
   static const _deviceTokenKey = 'rdrive_device_token';
   static const _deviceIdKey = 'rdrive_device_id';
 
@@ -66,6 +70,7 @@ class AuthStore {
       token: token,
       user: user,
       themeMode: _parseThemeMode(prefs.getString(_themeKey)),
+      language: languageFromStorage(prefs.getString(_languageKey)),
       usesDeviceCredential: usesDeviceCredential,
     );
   }
@@ -141,6 +146,11 @@ class AuthStore {
   Future<void> saveThemeMode(ThemeMode mode) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_themeKey, mode.name);
+  }
+
+  Future<void> saveLanguage(RDriveLanguage language) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_languageKey, language.storageValue);
   }
 
   ThemeMode _parseThemeMode(String? raw) {
