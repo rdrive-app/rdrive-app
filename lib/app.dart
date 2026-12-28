@@ -68,25 +68,41 @@ class _SplashScreen extends StatelessWidget {
     final colors = RDriveColors.of(context);
     return Scaffold(
       backgroundColor: colors.shell,
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const RDriveBrandMark(size: 58),
-            const SizedBox(height: 16),
-            Text(
-              'RDrive',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                color: colors.foreground,
-                letterSpacing: -0.3,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final logoTop = (constraints.maxHeight - 96) / 2;
+          return Stack(
+            children: [
+              Positioned(
+                top: logoTop,
+                left: 0,
+                right: 0,
+                child: const Center(child: RDriveBrandMark(size: 96)),
               ),
-            ),
-            const SizedBox(height: 22),
-            const RDriveSpinner(size: 20),
-          ],
-        ),
+              Positioned(
+                top: logoTop + 96 + 18,
+                left: 24,
+                right: 24,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'RDrive',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w700,
+                        color: colors.foreground,
+                        letterSpacing: -0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    const RDriveSpinner(size: 20),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

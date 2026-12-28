@@ -66,7 +66,7 @@ Future<String> sha256File(File file) async {
 class ApiClient {
   ApiClient({http.Client? client}) : _client = client ?? http.Client();
 
-  static const defaultServerUrl = 'http://127.0.0.1:7331';
+  static const defaultServerUrl = 'http://127.0.0.1:2778';
 
   final http.Client _client;
   String _baseUrl = defaultServerUrl;

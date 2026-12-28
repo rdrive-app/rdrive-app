@@ -86,7 +86,7 @@ class RDriveButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = RDriveColors.of(context);
-    final enabled = onPressed != null && !loading;
+    final enabled = onPressed != null;
     final (background, foreground, border) = switch (variant) {
       RDriveButtonVariant.primary => (colors.primary, colors.onPrimary, null),
       RDriveButtonVariant.secondary => (
@@ -149,7 +149,7 @@ class RDriveButton extends StatelessWidget {
     return Opacity(
       opacity: enabled ? 1 : 0.45,
       child: RDrivePressable(
-        onTap: enabled ? onPressed : null,
+        onTap: enabled && !loading ? onPressed : null,
         child: expanded ? SizedBox(width: double.infinity, child: box) : box,
       ),
     );
@@ -1157,6 +1157,7 @@ class RDriveBrandMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final borderRadius = BorderRadius.circular(size * 0.3);
+    final glowScale = size / 54;
     return Container(
       width: size,
       height: size,
@@ -1165,8 +1166,8 @@ class RDriveBrandMark extends StatelessWidget {
         boxShadow: [
           BoxShadow(
             color: const Color(0xFF0666EB).withValues(alpha: 0.28),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            blurRadius: 16 * glowScale,
+            offset: Offset(0, 6 * glowScale),
           ),
         ],
       ),

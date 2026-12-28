@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rdrive_app/data/api_client.dart';
 import 'package:rdrive_app/screens/login_screen.dart';
 import 'package:rdrive_app/state/app_controller.dart';
 import 'package:rdrive_app/theme/rdrive_colors.dart';
@@ -82,11 +84,61 @@ void main() {
       expect(find.text('用户名'), findsOneWidget);
       expect(find.text('密码'), findsOneWidget);
       expect(find.text('登录'), findsOneWidget);
-      expect(find.text('首次部署？初始化管理员账号'), findsOneWidget);
+      expect(find.textContaining('初始化'), findsNothing);
 
       await tester.tap(find.text('登录'));
       await tester.pump();
       expect(find.text('请输入用户名和密码'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'login failure keeps the form stable without dimming the button',
+    (tester) async {
+      final api = _ControlledLoginApiClient();
+      final controller = AppController(api: api);
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: RDriveTheme.light(),
+          home: LoginScreen(controller: controller),
+        ),
+      );
+      final fields = find.byType(RDriveTextField);
+      await tester.enterText(fields.at(0), 'http://127.0.0.1:2778');
+      await tester.enterText(fields.at(1), 'owner');
+      await tester.enterText(fields.at(2), 'wrong-password');
+      final button = find.byType(RDriveButton);
+      final buttonRect = tester.getRect(button);
+
+      await tester.tap(find.text('登录'));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(tester.getRect(button), buttonRect);
+      expect(
+        tester
+            .widget<Opacity>(
+              find.descendant(of: button, matching: find.byType(Opacity)),
+            )
+            .opacity,
+        1,
+      );
+
+      api.completeError(
+        const ApiException(401, 'invalid_credentials', '用户名或密码错误'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(find.text('用户名或密码错误'), findsOneWidget);
+      expect(tester.getRect(button), buttonRect);
+      expect(
+        tester
+            .widget<Opacity>(
+              find.descendant(of: button, matching: find.byType(Opacity)),
+            )
+            .opacity,
+        1,
+      );
     },
   );
 
@@ -268,4 +320,20 @@ void main() {
     collectColors(richText.text);
     expect(colors.length, greaterThan(1));
   });
+}
+
+class _ControlledLoginApiClient extends ApiClient {
+  final Completer<Map<String, dynamic>> _login = Completer();
+
+  @override
+  Future<Map<String, dynamic>> login({
+    required String username,
+    required String password,
+  }) {
+    return _login.future;
+  }
+
+  void completeError(Object error) {
+    _login.completeError(error);
+  }
 }

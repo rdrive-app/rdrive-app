@@ -37,7 +37,7 @@ void main() {
       await store.save(
         const EndpointProfile(
           publicUrl: 'https://drive.example.com/',
-          privateUrl: 'http://192.168.1.8:7331/',
+          privateUrl: 'http://192.168.1.8:2778/',
           trustedWifiNames: ['Home', 'Office'],
           instanceId: 'srv_test',
           autoSwitch: false,
@@ -48,7 +48,7 @@ void main() {
         fallbackPublicUrl: 'https://fallback.example.com',
       );
       expect(restored.publicUrl, 'https://drive.example.com');
-      expect(restored.privateUrl, 'http://192.168.1.8:7331');
+      expect(restored.privateUrl, 'http://192.168.1.8:2778');
       expect(restored.trustedWifiNames, ['Home', 'Office']);
       expect(restored.instanceId, 'srv_test');
       expect(restored.autoSwitch, isFalse);

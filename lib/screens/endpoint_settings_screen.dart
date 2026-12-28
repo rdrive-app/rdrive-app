@@ -312,7 +312,7 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
                             RDriveTextField(
                               controller: _privateController,
                               label: '内网地址',
-                              hintText: 'http://192.168.1.20:7331',
+                              hintText: 'http://192.168.1.20:2778',
                               prefixIcon: PhosphorIconsRegular.wifiHigh,
                               keyboardType: TextInputType.url,
                             ),
