@@ -217,6 +217,9 @@ void main() {
     final preferences = await SharedPreferences.getInstance();
     expect(preferences.getString('rdrive_language'), 'en');
     expect(RDriveStrings.translate('已上传 3 张图片'), 'Uploaded 3 images');
+    expect(RDriveStrings.translate('30 天'), '30 days');
+    expect(RDriveStrings.translate('0 个'), '0 albums');
+    expect(RDriveStrings.translate('1 个'), '1 album');
   });
 
   test('light and dark themes expose the rdrive design tokens', () {

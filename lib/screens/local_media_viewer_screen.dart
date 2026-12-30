@@ -15,6 +15,7 @@ import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
 import '../utils/formatters.dart';
+import '../utils/media_formats.dart';
 import '../widgets/media_action_dock.dart';
 import '../widgets/media_glass_stage.dart';
 import '../widgets/media_metadata_sheet.dart';
@@ -708,6 +709,10 @@ class _LocalImageSurface extends StatelessWidget {
     if (file == null) {
       return _ThumbnailFallback(asset: asset);
     }
+    if (needsPlatformThumbnail(asset.title) ||
+        needsPlatformThumbnail(file.path)) {
+      return _ThumbnailFallback(asset: asset);
+    }
     return Image.file(
       file,
       fit: BoxFit.contain,
@@ -727,15 +732,29 @@ class _ThumbnailFallback extends StatefulWidget {
 }
 
 class _ThumbnailFallbackState extends State<_ThumbnailFallback> {
+  static const _sizes = [2048, 1280, 720];
+
   late final Future<Uint8List?> _future;
 
   @override
   void initState() {
     super.initState();
-    _future = widget.asset.thumbnailDataWithSize(
-      const ThumbnailSize(2048, 2048),
-      quality: 95,
-    );
+    _future = _load();
+  }
+
+  Future<Uint8List?> _load() async {
+    for (final side in _sizes) {
+      try {
+        final bytes = await widget.asset.thumbnailDataWithSize(
+          ThumbnailSize.square(side),
+          quality: 92,
+        );
+        if (bytes != null && bytes.isNotEmpty) return bytes;
+      } catch (_) {
+        // Fall through to the next, smaller request.
+      }
+    }
+    return null;
   }
 
   @override
@@ -745,23 +764,38 @@ class _ThumbnailFallbackState extends State<_ThumbnailFallback> {
       future: _future,
       builder: (context, snapshot) {
         final bytes = snapshot.data;
-        if (bytes != null) {
+        if (bytes != null && bytes.isNotEmpty) {
           return Image.memory(
             bytes,
             fit: BoxFit.contain,
             gaplessPlayback: true,
           );
         }
-        if (snapshot.hasError) {
+        if (snapshot.connectionState != ConnectionState.done) {
           return Center(
-            child: Icon(
-              PhosphorIconsRegular.imageSquare,
-              size: 36,
-              color: colors.mutedForeground,
-            ),
+            child: RDriveSpinner(size: 20, color: colors.primary),
           );
         }
-        return Center(child: RDriveSpinner(size: 20, color: colors.primary));
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                PhosphorIconsRegular.imageSquare,
+                size: 36,
+                color: colors.mutedForeground,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '无法预览此图片',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: colors.mutedForeground,
+                ),
+              ),
+            ],
+          ),
+        );
       },
     );
   }

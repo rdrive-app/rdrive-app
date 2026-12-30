@@ -167,6 +167,14 @@ final List<_TranslationRule> _patterns = [
     (match) => '${_plural(int.parse(match.group(1)!), 'day')} ago',
   ),
   _TranslationRule(
+    RegExp(r'^(\d+) 天$'),
+    (match) => _plural(int.parse(match.group(1)!), 'day'),
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 个$'),
+    (match) => _plural(int.parse(match.group(1)!), 'album'),
+  ),
+  _TranslationRule(
     RegExp(r'^(.+) 已复制$'),
     (match) => '${RDriveStrings.translate(match.group(1)!)} copied',
   ),

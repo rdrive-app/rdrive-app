@@ -10,6 +10,7 @@ import '../data/local_database.dart';
 import '../data/models.dart';
 import '../state/app_controller.dart';
 import 'album_restore.dart';
+import 'review_validity.dart';
 import 'original_check.dart';
 import 'album_trash.dart';
 
@@ -155,7 +156,7 @@ class SpaceScan {
       _guard();
       final proof = verified[item.id];
       if (proof == null ||
-          clock.elapsed - proof.checked > const Duration(minutes: 15)) {
+          spaceTrashReviewExpired(clock.elapsed - proof.checked)) {
         skip(item.name, '复核已过期');
         continue;
       }
@@ -185,7 +186,7 @@ class SpaceScan {
     }
     await _checkAccess();
     if (selected.values.any(
-      (v) => clock.elapsed - v.checked > const Duration(minutes: 15),
+      (v) => spaceTrashReviewExpired(clock.elapsed - v.checked),
     )) {
       throw const FormatException('复核已过期，请重新扫描');
     }
