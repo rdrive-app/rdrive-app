@@ -16,6 +16,7 @@ import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
 import '../utils/formatters.dart';
 import '../widgets/media_action_dock.dart';
+import '../widgets/media_glass_stage.dart';
 import '../widgets/rdrive_document_view.dart';
 import '../widgets/rdrive_file_icon.dart';
 import '../widgets/rdrive_live_badge.dart';
@@ -410,6 +411,22 @@ class _PreviewScreenState extends State<PreviewScreen> {
     );
   }
 
+  ImageProvider? _ambientImage(RDriveFileCategory category) {
+    if (category != RDriveFileCategory.image &&
+        category != RDriveFileCategory.video) {
+      return null;
+    }
+    final localPath = _localPath;
+    if (localPath != null && category == RDriveFileCategory.image) {
+      return FileImage(File(localPath));
+    }
+    if (widget.vault) return null;
+    return NetworkImage(
+      _controller.api.derivativeUri(_node.id, 'thumb_md').toString(),
+      headers: _controller.api.authHeaders,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = RDriveColors.of(context);
@@ -420,70 +437,73 @@ class _PreviewScreenState extends State<PreviewScreen> {
         : _typeSummary(_node.name, category);
     return Scaffold(
       backgroundColor: colors.shell,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 8, 10, 4),
-              child: Row(
-                children: [
-                  RDriveIconButton(
-                    icon: PhosphorIconsRegular.arrowLeft,
-                    tooltip: '返回',
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _node.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w600,
-                            color: colors.foreground,
-                            height: 1.3,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${_node.sizeBytes > 0 ? formatBytes(_node.sizeBytes) : ''}${_node.sizeBytes > 0 ? ' · ' : ''}$typeLabel${widget.vault ? ' · 私密空间' : ''}${_localPath != null ? ' · 离线' : ''}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: _localPath != null
-                                ? colors.success
-                                : colors.mutedForeground,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (!widget.vault)
+      body: MediaAmbientBackdrop(
+        image: _ambientImage(category),
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 10, 4),
+                child: Row(
+                  children: [
                     RDriveIconButton(
-                      icon: PhosphorIconsRegular.info,
-                      tooltip: '详细信息',
-                      onPressed: _showDetails,
+                      icon: PhosphorIconsRegular.arrowLeft,
+                      tooltip: '返回',
+                      onPressed: () => Navigator.of(context).pop(),
                     ),
-                  if (!widget.vault) const SizedBox(width: 2),
-                  if (!widget.vault) _buildOfflineAction(colors),
-                ],
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _node.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w600,
+                              color: colors.foreground,
+                              height: 1.3,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${_node.sizeBytes > 0 ? formatBytes(_node.sizeBytes) : ''}${_node.sizeBytes > 0 ? ' · ' : ''}$typeLabel${widget.vault ? ' · 私密空间' : ''}${_localPath != null ? ' · 离线' : ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: _localPath != null
+                                  ? colors.success
+                                  : colors.mutedForeground,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!widget.vault)
+                      RDriveIconButton(
+                        icon: PhosphorIconsRegular.info,
+                        tooltip: '详细信息',
+                        onPressed: _showDetails,
+                      ),
+                    if (!widget.vault) const SizedBox(width: 2),
+                    if (!widget.vault) _buildOfflineAction(colors),
+                  ],
+                ),
               ),
-            ),
-            Expanded(
-              child: Column(
-                children: [
-                  _buildDownloadProgress(colors),
-                  Expanded(child: _buildBody(colors, category)),
-                ],
+              Expanded(
+                child: Column(
+                  children: [
+                    _buildDownloadProgress(colors),
+                    Expanded(child: _buildBody(colors, category)),
+                  ],
+                ),
               ),
-            ),
-            _buildResourceActions(),
-          ],
+              _buildResourceActions(),
+            ],
+          ),
         ),
       ),
     );
@@ -763,11 +783,7 @@ class _MediaStage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = RDriveColors.of(context);
-    return ColoredBox(
-      color: colors.background,
-      child: SizedBox.expand(child: child),
-    );
+    return SizedBox.expand(child: child);
   }
 }
 

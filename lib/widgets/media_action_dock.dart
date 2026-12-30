@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/rdrive_strings.dart';
@@ -16,11 +18,8 @@ class MediaActionDock extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
       child: Center(
         child: Container(
-          padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(
-            color: colors.card,
             borderRadius: BorderRadius.circular(26),
-            border: Border.all(color: colors.border.withValues(alpha: 0.6)),
             boxShadow: [
               BoxShadow(
                 color: const Color(0xFF14213D).withValues(alpha: 0.1),
@@ -29,9 +28,25 @@ class MediaActionDock extends StatelessWidget {
               ),
             ],
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [for (final button in children) button],
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(26),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: colors.card.withValues(alpha: 0.78),
+                  borderRadius: BorderRadius.circular(26),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.38),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [for (final button in children) button],
+                ),
+              ),
+            ),
           ),
         ),
       ),

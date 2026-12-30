@@ -243,127 +243,177 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
     final isVideo = asset.type == AssetType.video;
     return Scaffold(
       backgroundColor: colors.shell,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 8, 10, 4),
-              child: Row(
-                children: [
-                  RDriveIconButton(
-                    icon: PhosphorIconsRegular.arrowLeft,
-                    tooltip: '返回',
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w600,
-                            color: colors.foreground,
-                            height: 1.3,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${_index + 1} / ${_assets.length}'
-                          ' · ${formatDateTime(asset.createDateTime.toIso8601String())}'
-                          '${isVideo
-                              ? ' · 视频'
-                              : asset.isLivePhoto
-                              ? ' · 实况'
-                              : ' · 照片'}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: colors.mutedForeground,
-                          ),
-                        ),
-                      ],
+      body: _LocalMediaAmbient(
+        asset: asset,
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 10, 4),
+                child: Row(
+                  children: [
+                    RDriveIconButton(
+                      icon: PhosphorIconsRegular.arrowLeft,
+                      tooltip: '返回',
+                      onPressed: () => Navigator.of(context).pop(),
                     ),
-                  ),
-                  RDriveBadge(
-                    label: backedUp ? '已备份' : '未备份',
-                    icon: backedUp
-                        ? PhosphorIconsRegular.cloudCheck
-                        : PhosphorIconsRegular.cloudArrowUp,
-                    color: backedUp ? colors.success : colors.mutedForeground,
-                  ),
-                  const SizedBox(width: 4),
-                  RDriveIconButton(
-                    icon: PhosphorIconsRegular.info,
-                    tooltip: '详细信息',
-                    onPressed: () => showLocalMediaMetadataSheet(
-                      context,
-                      asset: asset,
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w600,
+                              color: colors.foreground,
+                              height: 1.3,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${_index + 1} / ${_assets.length}'
+                            ' · ${formatDateTime(asset.createDateTime.toIso8601String())}'
+                            '${isVideo
+                                ? ' · 视频'
+                                : asset.isLivePhoto
+                                ? ' · 实况'
+                                : ' · 照片'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: colors.mutedForeground,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    RDriveBadge(
+                      label: backedUp ? '已备份' : '未备份',
+                      icon: backedUp
+                          ? PhosphorIconsRegular.cloudCheck
+                          : PhosphorIconsRegular.cloudArrowUp,
+                      color: backedUp ? colors.success : colors.mutedForeground,
+                    ),
+                    const SizedBox(width: 4),
+                    RDriveIconButton(
+                      icon: PhosphorIconsRegular.info,
+                      tooltip: '详细信息',
+                      onPressed: () => showLocalMediaMetadataSheet(
+                        context,
+                        asset: asset,
+                        photos: widget.photos,
+                        backedUp: backedUp,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: PageView.builder(
+                  controller: _pageController,
+                  itemCount: _assets.length,
+                  onPageChanged: (value) => setState(() => _index = value),
+                  itemBuilder: (context, index) {
+                    final item = _assets[index];
+                    return _LocalMediaPage(
+                      key: ValueKey(item.id),
+                      asset: item,
                       photos: widget.photos,
-                      backedUp: backedUp,
-                    ),
+                      active: index == _index,
+                    );
+                  },
+                ),
+              ),
+              MediaActionDock(
+                children: [
+                  MediaActionButton(
+                    icon: PhosphorIconsRegular.downloadSimple,
+                    label: '下载',
+                    tooltip: '下载到设备',
+                    busy: _downloading,
+                    onTap: _downloading ? null : () => _downloadCurrent(asset),
+                  ),
+                  MediaActionButton(
+                    icon: PhosphorIconsRegular.uploadSimple,
+                    label: '上传',
+                    tooltip: '上传到云盘',
+                    busy: _uploading,
+                    onTap: _uploading ? null : () => _uploadCurrent(asset),
+                  ),
+                  MediaActionButton(
+                    icon: PhosphorIconsRegular.shareFat,
+                    label: '分享',
+                    tooltip: '系统分享',
+                    busy: _sharing,
+                    onTap: _sharing ? null : () => _shareCurrent(asset),
+                  ),
+
+                  MediaActionButton(
+                    icon: PhosphorIconsRegular.trash,
+                    label: '删除',
+                    tooltip: '删除本机文件',
+                    busy: _deleting,
+                    destructive: true,
+                    onTap: _deleting ? null : () => _deleteCurrent(asset),
                   ),
                 ],
               ),
-            ),
-            Expanded(
-              child: PageView.builder(
-                controller: _pageController,
-                itemCount: _assets.length,
-                onPageChanged: (value) => setState(() => _index = value),
-                itemBuilder: (context, index) {
-                  final item = _assets[index];
-                  return _LocalMediaPage(
-                    key: ValueKey(item.id),
-                    asset: item,
-                    photos: widget.photos,
-                    active: index == _index,
-                  );
-                },
-              ),
-            ),
-            MediaActionDock(
-              children: [
-                MediaActionButton(
-                  icon: PhosphorIconsRegular.downloadSimple,
-                  label: '下载',
-                  tooltip: '下载到设备',
-                  busy: _downloading,
-                  onTap: _downloading ? null : () => _downloadCurrent(asset),
-                ),
-                MediaActionButton(
-                  icon: PhosphorIconsRegular.uploadSimple,
-                  label: '上传',
-                  tooltip: '上传到云盘',
-                  busy: _uploading,
-                  onTap: _uploading ? null : () => _uploadCurrent(asset),
-                ),
-                MediaActionButton(
-                  icon: PhosphorIconsRegular.shareFat,
-                  label: '分享',
-                  tooltip: '系统分享',
-                  busy: _sharing,
-                  onTap: _sharing ? null : () => _shareCurrent(asset),
-                ),
-
-                MediaActionButton(
-                  icon: PhosphorIconsRegular.trash,
-                  label: '删除',
-                  tooltip: '删除本机文件',
-                  busy: _deleting,
-                  destructive: true,
-                  onTap: _deleting ? null : () => _deleteCurrent(asset),
-                ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
+    );
+  }
+}
+
+class _LocalMediaAmbient extends StatefulWidget {
+  const _LocalMediaAmbient({required this.asset, required this.child});
+
+  final AssetEntity asset;
+  final Widget child;
+
+  @override
+  State<_LocalMediaAmbient> createState() => _LocalMediaAmbientState();
+}
+
+class _LocalMediaAmbientState extends State<_LocalMediaAmbient> {
+  late Future<Uint8List?> _thumbnail;
+
+  @override
+  void initState() {
+    super.initState();
+    _thumbnail = _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LocalMediaAmbient oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.asset.id != widget.asset.id) _thumbnail = _load();
+  }
+
+  Future<Uint8List?> _load() {
+    return widget.asset.thumbnailDataWithSize(
+      const ThumbnailSize(360, 360),
+      quality: 78,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List?>(
+      future: _thumbnail,
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        return MediaAmbientBackdrop(
+          image: bytes == null ? null : MemoryImage(bytes),
+          child: widget.child,
+        );
+      },
     );
   }
 }
@@ -383,8 +433,7 @@ class _LocalMediaPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isVideo = asset.type == AssetType.video;
-    return MediaGlassStage(
-      margin: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+    return SizedBox.expand(
       child: isVideo
           ? _LocalVideoView(asset: asset, active: active)
           : _LocalPhotoView(asset: asset, photos: photos, active: active),
