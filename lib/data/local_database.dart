@@ -814,6 +814,19 @@ class LocalDatabase {
     return rows.first['node_id'] as String?;
   }
 
+  Future<Set<String>> protectedBackupAssets() async {
+    final db = await database;
+    final rows = await db.rawQuery("""
+      SELECT asset_id FROM backup_jobs
+      UNION SELECT asset_id FROM backup_references WHERE status <> 'ready' OR node_id IS NULL
+      UNION SELECT asset_id FROM photo_backup_state JOIN transfers USING(node_id)
+        WHERE transfers.status <> 'completed'
+      UNION SELECT asset_id FROM backup_references JOIN transfers USING(node_id)
+        WHERE transfers.status <> 'completed'
+    """);
+    return rows.map((row) => row['asset_id'] as String).toSet();
+  }
+
   Future<List<BackupReferenceBinding>> readyBackupReferenceBindings() async {
     final db = await database;
     final rows = await db.query(

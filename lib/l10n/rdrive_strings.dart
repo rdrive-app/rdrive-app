@@ -48,6 +48,18 @@ String _plural(int count, String singular, [String? plural]) {
 
 final List<_TranslationRule> _patterns = [
   _TranslationRule(
+    RegExp(r'^候选 (\d+) 项 · 跳过 (\d+) 项$'),
+    (match) => '${match[1]} eligible · ${match[2]} skipped',
+  ),
+  _TranslationRule(
+    RegExp(r'^复核将读取云端原件，预计使用 (.+) 流量。$'),
+    (match) => 'Verification reads about ${match[1]} of cloud originals.',
+  ),
+  _TranslationRule(
+    RegExp(r'^相册不可用 · (.+)$'),
+    (match) => 'Unavailable album · ${match[1]}',
+  ),
+  _TranslationRule(
     RegExp(r'^本机原件不可读：(\d+) 项$'),
     (match) => 'Unreadable local originals: ${match[1]}',
   ),

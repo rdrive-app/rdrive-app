@@ -17,6 +17,7 @@ import 'avatar_crop_screen.dart';
 import 'endpoint_settings_screen.dart';
 import 'sync_albums_screen.dart';
 import 'sync_center_screen.dart';
+import 'space_scan_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.controller});
@@ -366,6 +367,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     : null,
                                 value: '管理',
                                 onTap: _openSyncCenter,
+                              ),
+                              _SettingDivider(color: colors.border),
+                              _SettingNavRow(
+                                icon: PhosphorIconsRegular.hardDrives,
+                                title: '释放空间',
+                                subtitle: '预估本机可释放容量',
+                                value: '扫描',
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => SpaceScanScreen(
+                                      controller: _controller,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ],
                           ),

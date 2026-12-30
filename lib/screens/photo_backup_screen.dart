@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 import 'dart:ui' show ImageFilter;
 
@@ -14,6 +15,7 @@ import '../utils/media_grouping.dart';
 import '../widgets/rdrive_live_badge.dart';
 import '../widgets/rdrive_ui.dart';
 import 'local_media_viewer_screen.dart';
+import 'restore_screen.dart';
 import 'preview_screen.dart';
 
 enum _GalleryScope { local, cloud }
@@ -602,6 +604,21 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
                           color: colors.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_scope == _GalleryScope.cloud && Platform.isAndroid)
+                  RDriveIconButton(
+                    icon: PhosphorIconsRegular.downloadSimple,
+                    tooltip: '恢复到本机',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => RestoreScreen(
+                          controller: _controller,
+                          selected: _cloudAssets
+                              .where((item) => _selected.contains(item.id))
+                              .toList(),
                         ),
                       ),
                     ),

@@ -53,10 +53,11 @@ class _DigestSink implements Sink<Digest> {
   void close() {}
 }
 
-Future<String> sha256File(File file) async {
+Future<String> sha256File(File file, {bool Function()? stopped}) async {
   final output = _DigestSink();
   final input = sha256.startChunkedConversion(output);
   await for (final chunk in file.openRead()) {
+    if (stopped?.call() ?? false) throw const DownloadInterrupted();
     input.add(chunk);
   }
   input.close();
@@ -882,6 +883,88 @@ class ApiClient {
     await _request('DELETE', '/api/v1/vault/uploads/$uploadId', vault: true);
   }
 
+  Future<List<Map<String, dynamic>>> restoreAlbums() async {
+    final data = _map(await _request('GET', '/api/v1/collections'));
+    return (data['items'] as List).map(_map).toList();
+  }
+
+  Future<List<RDriveMediaAsset>> albumOriginals(String id) async {
+    final data = _map(
+      await _request(
+        'GET',
+        '/api/v1/collections/${Uri.encodeComponent(id)}/items',
+      ),
+    );
+    return (data['items'] as List)
+        .map((row) => RDriveMediaAsset.fromJson(_map(row)))
+        .toList();
+  }
+
+  Future<bool> canReadOriginal(String nodeId, int size) async {
+    final request = http.Request('GET', contentUri(nodeId))
+      ..followRedirects = false
+      ..headers.addAll(headersFor())
+      ..headers['Range'] = 'bytes=0-0'
+      ..headers['Cache-Control'] = 'no-cache';
+    final response = await _client
+        .send(request)
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode != 206 && response.statusCode != 200) {
+      await response.stream.listen(null).cancel();
+      throw _errorFrom(response.statusCode, '');
+    }
+    final valid = response.statusCode == 206
+        ? response.headers['content-range'] == 'bytes 0-0/$size'
+        : response.contentLength == size;
+    await for (final chunk in response.stream.timeout(
+      const Duration(seconds: 30),
+    )) {
+      if (chunk.isNotEmpty) return valid;
+    }
+    return false;
+  }
+
+  Future<bool> verifyOriginalBytes(
+    String nodeId,
+    int expectedSize,
+    String expectedSha,
+    bool Function() stopped,
+  ) async {
+    final request = http.Request('GET', contentUri(nodeId))
+      ..followRedirects = false
+      ..headers.addAll(headersFor())
+      ..headers['Cache-Control'] = 'no-cache';
+    final response = await _client
+        .send(request)
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode != 200) {
+      await response.stream.listen(null).cancel();
+      throw _errorFrom(response.statusCode, '');
+    }
+    var bytes = 0;
+    final output = _DigestSink();
+    final input = sha256.startChunkedConversion(output);
+    await for (final chunk in response.stream.timeout(
+      const Duration(seconds: 60),
+    )) {
+      if (stopped()) throw const DownloadInterrupted();
+      bytes += chunk.length;
+      if (bytes > expectedSize) return false;
+      input.add(chunk);
+    }
+    input.close();
+    return bytes == expectedSize && output.value.toString() == expectedSha;
+  }
+
+  Future<Map<String, dynamic>> originalInfo(String nodeId) async {
+    return _map(
+      await _request(
+        'GET',
+        '/api/v1/nodes/${Uri.encodeComponent(nodeId)}/original-info',
+      ),
+    );
+  }
+
   Future<int> downloadNodeToFile({
     required String nodeId,
     required String targetPath,
@@ -928,6 +1011,14 @@ class ApiClient {
       throw _errorFrom(response.statusCode, text);
     }
 
+    if (response.statusCode == 206) {
+      final range = response.headers['content-range'];
+      if (range == null || !range.startsWith('bytes $existing-')) {
+        await response.stream.listen(null).cancel();
+        if (await partFile.exists()) await partFile.delete();
+        throw const ApiException(0, 'range', '下载位置已变化，请重试');
+      }
+    }
     final append = response.statusCode == 206 && existing > 0;
     final responseLength = response.contentLength;
     final total = expectedSize > 0
@@ -940,12 +1031,18 @@ class ApiClient {
     );
     var received = existing;
     try {
-      await for (final chunk in response.stream) {
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 60),
+      )) {
         if (shouldStop?.call() ?? false) {
           throw const DownloadInterrupted();
         }
         sink.add(chunk);
         received += chunk.length;
+        if (received ~/ (1024 * 1024) !=
+            (received - chunk.length) ~/ (1024 * 1024)) {
+          await sink.flush();
+        }
         onProgress?.call(received, total);
       }
       await sink.flush();
@@ -953,6 +1050,10 @@ class ApiClient {
       await sink.close();
     }
 
+    if (total > 0 && received != total) {
+      if (received > total) await partFile.delete();
+      throw const ApiException(0, 'network', '下载中断，请继续');
+    }
     final target = File(targetPath);
     if (await target.exists()) await target.delete();
     await partFile.rename(targetPath);
