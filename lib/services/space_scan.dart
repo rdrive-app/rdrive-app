@@ -11,6 +11,7 @@ import '../data/models.dart';
 import '../state/app_controller.dart';
 import 'album_restore.dart';
 import 'original_check.dart';
+import 'album_trash.dart';
 
 enum SpaceReason {
   recent('近期拍摄或修改'),
@@ -33,6 +34,14 @@ enum SpaceReason {
 }
 
 typedef SpaceItem = ({String id, String name, int bytes, SpaceReason? reason});
+typedef VerifiedFile = ({
+  String stamp,
+  String node,
+  String sha,
+  int bytes,
+  String? version,
+});
+typedef VerifiedAsset = ({List<VerifiedFile> files, Duration checked});
 typedef _Part = ({
   File file,
   MediaFingerprintRecord fingerprint,
@@ -81,6 +90,8 @@ class SpaceScan {
   final _bindings = <String, PhotoBackupBinding>{};
   final _paths = <String>{};
   final _transferring = <String>{};
+  final verified = <String, VerifiedAsset>{};
+  static final clock = Stopwatch()..start();
   late final DeviceKey? key;
 
   bool get stopped =>
@@ -109,7 +120,80 @@ class SpaceScan {
     _guard();
   }
 
+  Future<List<Map<String, Object>>> prepareTrash({
+    required List<SpaceItem> chosen,
+    required Map<String, VerifiedAsset> proofs,
+    required int days,
+    required Set<String> albums,
+    required void Function(int, int) progress,
+    required void Function(String, String) skip,
+  }) async {
+    if (chosen.isEmpty ||
+        chosen.length > AlbumTrash.limit ||
+        chosen.any((item) => item.reason != null || proofs[item.id] == null) ||
+        chosen.map((item) => item.id).toSet().length != chosen.length) {
+      throw const FormatException('请重新选择原件');
+    }
+    final selected = {for (final item in chosen) item.id: proofs[item.id]!};
+    final accepted = <String>{};
+    await run(
+      selected: selected,
+      days: days,
+      albums: albums,
+      review: {for (final item in chosen) item.id: item.bytes},
+      progress: progress,
+      emit: (item) {
+        if (item.reason == null) {
+          accepted.add(item.id);
+        } else {
+          skip(item.name, item.reason!.label);
+        }
+      },
+    );
+    final approved = <Map<String, Object>>[];
+    for (final item in chosen.where((item) => accepted.contains(item.id))) {
+      _guard();
+      final proof = verified[item.id];
+      if (proof == null ||
+          clock.elapsed - proof.checked > const Duration(minutes: 15)) {
+        skip(item.name, '复核已过期');
+        continue;
+      }
+      try {
+        for (final file in proof.files) {
+          _guard();
+          final remote = await OriginalPart.fetch(api, file.node);
+          if (remote.version == null ||
+              remote.version!.isEmpty ||
+              remote.version != file.version ||
+              remote.sha != file.sha ||
+              remote.bytes != file.bytes) {
+            throw const _Skip(SpaceReason.changed);
+          }
+        }
+        approved.add({
+          'name': item.name,
+          'bytes': item.bytes,
+          'stamps': [for (final file in proof.files) file.stamp],
+        });
+      } on _Skip catch (e) {
+        skip(item.name, e.reason.label);
+      } on ApiException catch (e) {
+        if (e.isNetwork || e.isUnauthorized) rethrow;
+        skip(item.name, SpaceReason.unavailable.label);
+      }
+    }
+    await _checkAccess();
+    if (selected.values.any(
+      (v) => clock.elapsed - v.checked > const Duration(minutes: 15),
+    )) {
+      throw const FormatException('复核已过期，请重新扫描');
+    }
+    return approved;
+  }
+
   Future<void> run({
+    Map<String, VerifiedAsset>? selected,
     required int days,
     required Set<String> albums,
     required Map<String, int>? review,
@@ -129,7 +213,8 @@ class SpaceScan {
     final checker = OriginalCheck(api, instance!, owner!, key);
     final all = await app.photos.allAssetsPath(includeVideos: true);
     if (all == null) throw const FormatException('无法读取本机相册');
-    final total = await all.assetCountAsync;
+    final librarySize = await all.assetCountAsync;
+    final total = selected?.length ?? librarySize;
     progress(0, total);
     if (albums.isNotEmpty) {
       final folders = await app.photos.listAlbums();
@@ -176,7 +261,14 @@ class SpaceScan {
     for (var start = 0; start < total; start += 100) {
       await _checkAccess();
       final end = (start + 100).clamp(0, total);
-      final assets = await all.getAssetListRange(start: start, end: end);
+      final assets = selected == null
+          ? await all.getAssetListRange(start: start, end: end)
+          : (await Future.wait(
+              selected.keys
+                  .skip(start)
+                  .take(end - start)
+                  .map(AssetEntity.fromId),
+            )).whereType<AssetEntity>().toList();
       if (assets.length != end - start) {
         throw const FormatException('相册已变化，请重新扫描');
       }
@@ -241,6 +333,7 @@ class SpaceScan {
             _bindings[id]!,
             clips.containsKey(id),
             review?[id],
+            selected?[id],
           );
         } on _Skip catch (e) {
           reason = e.reason;
@@ -270,7 +363,7 @@ class SpaceScan {
       throw const FormatException('保护范围已变化，请重新扫描');
     }
     _guard();
-    if (await all.assetCountAsync != total) {
+    if (await all.assetCountAsync != librarySize) {
       throw const FormatException('相册已变化，请重新扫描');
     }
   }
@@ -328,6 +421,7 @@ class SpaceScan {
     PhotoBackupBinding binding,
     bool paired,
     int? budget,
+    VerifiedAsset? prior,
   ) async {
     final asset = await AssetEntity.fromId(id);
     final primary = await asset?.originFile;
@@ -336,6 +430,13 @@ class SpaceScan {
     }
     final folder = protectedPath(primary.path);
     if (folder != null) throw _Skip(folder);
+    final stamp =
+        budget != null && Platform.isAndroid && await AlbumTrash.supported()
+        ? await AlbumTrash.snapshot(id, primary.path)
+        : null;
+    if (prior != null && stamp != prior.files.first.stamp) {
+      throw const _Skip(SpaceReason.changed);
+    }
     final parts = [await _part(id, 'media', binding.nodeId, primary)];
     if (!paired) {
       final stem = path.withoutExtension(primary.path);
@@ -362,9 +463,30 @@ class SpaceScan {
     if (budget != null && size != budget) {
       throw const _Skip(SpaceReason.changed);
     }
+    final evidence = <VerifiedFile>[];
+    if (stamp != null) {
+      for (final part in parts) {
+        final identity = part == parts.first
+            ? stamp
+            : await AlbumTrash.snapshot(null, part.file.path);
+        evidence.add((
+          stamp: identity,
+          node: part.remote.id,
+          sha: part.remote.sha,
+          bytes: part.remote.bytes,
+          version: part.remote.version,
+        ));
+      }
+      if (prior != null &&
+          (prior.files.length != evidence.length ||
+              !Iterable<int>.generate(evidence.length)
+                  .every((i) => evidence[i] == prior.files[i]))) {
+        throw const _Skip(SpaceReason.changed);
+      }
+    }
     for (final part in parts) {
       _guard();
-      if (budget == null) {
+      if (budget == null || prior != null) {
         if (!await api.canReadOriginal(part.remote.id, part.remote.bytes)) {
           throw const _Skip(SpaceReason.unavailable);
         }
@@ -387,9 +509,11 @@ class SpaceScan {
     }
     for (final part in parts) {
       _guard();
-      if (budget != null) {
+      if (budget != null && prior == null) {
         final fresh = await OriginalPart.fetch(api, part.remote.id);
-        if (fresh.bytes != part.remote.bytes || fresh.sha != part.remote.sha) {
+        if (fresh.bytes != part.remote.bytes ||
+            fresh.sha != part.remote.sha ||
+            fresh.version != part.remote.version) {
           throw const _Skip(SpaceReason.corrupt);
         }
         if (await sha256File(part.file, stopped: () => stopped) !=
@@ -407,6 +531,18 @@ class SpaceScan {
       throw const _Skip(SpaceReason.pair);
     }
     _paths.addAll(parts.map((part) => part.file.path));
+    if (evidence.isNotEmpty) {
+      for (var i = 0; i < parts.length; i++) {
+        if (await AlbumTrash.snapshot(i == 0 ? id : null, parts[i].file.path) !=
+            evidence[i].stamp) {
+          throw const _Skip(SpaceReason.changed);
+        }
+      }
+      verified[id] = (
+        files: List.unmodifiable(evidence),
+        checked: prior?.checked ?? clock.elapsed,
+      );
+    }
     return size;
   }
 }

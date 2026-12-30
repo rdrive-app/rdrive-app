@@ -74,6 +74,7 @@ class AppController extends ChangeNotifier {
   late final MediaRepository media;
   late final OfflineRepository offline;
   late final PhotoRepository photos;
+  final localMediaRevision = ValueNotifier<int>(0);
   late final TransferController transfers;
   late final BackupController backup;
 
@@ -442,6 +443,7 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    localMediaRevision.dispose();
     transfers.dispose();
     networkRouter.dispose();
     backup.dispose();

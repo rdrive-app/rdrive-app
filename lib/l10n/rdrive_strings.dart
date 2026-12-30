@@ -48,6 +48,23 @@ String _plural(int count, String singular, [String? plural]) {
 
 final List<_TranslationRule> _patterns = [
   _TranslationRule(
+    RegExp(r'^仅处理选中的 (\d+) 项本机原件。'),
+    (match) =>
+        'Only the ${match[1]} selected device originals will be checked. RDrive keeps your cloud backups. Other gallery services may sync removals. Another device may change the cloud copies during confirmation. Android will receive only eligible items.',
+  ),
+  _TranslationRule(
+    RegExp(r'^已选 (\d+) / (\d+) · (.+)$'),
+    (match) => '${match[1]} / ${match[2]} selected · ${match[3]}',
+  ),
+  _TranslationRule(
+    RegExp(r'^已确认 (\d+) 项 · 跳过 (\d+) 项$'),
+    (match) => '${match[1]} confirmed · ${match[2]} skipped',
+  ),
+  _TranslationRule(
+    RegExp(r'^回收站原件 · (.+)$'),
+    (match) => 'Originals in trash · ${match[1]}',
+  ),
+  _TranslationRule(
     RegExp(r'^候选 (\d+) 项 · 跳过 (\d+) 项$'),
     (match) => '${match[1]} eligible · ${match[2]} skipped',
   ),

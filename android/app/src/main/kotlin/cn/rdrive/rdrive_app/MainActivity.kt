@@ -25,6 +25,12 @@ class MainActivity : FlutterActivity() {
     private val pendingSharedFiles = Collections.synchronizedList(mutableListOf<String>())
     private var channel: MethodChannel? = null
     private var inForeground = false
+    private val albumTrash by lazy { AlbumTrash(this) }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (albumTrash.finishRequest(requestCode, resultCode)) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         BackgroundScheduler.setActivityCreated()
@@ -53,6 +59,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         AlbumRestore(this).register(flutterEngine.dartExecutor.binaryMessenger)
+        albumTrash.register(flutterEngine.dartExecutor.binaryMessenger)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).also { methodChannel ->
             methodChannel.setMethodCallHandler { call, result ->
                 when (call.method) {

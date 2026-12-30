@@ -8,7 +8,15 @@ import '../data/models.dart';
 import '../utils/media_grouping.dart';
 
 class OriginalPart {
-  OriginalPart(this.id, this.name, this.mime, this.bytes, this.sha);
+  OriginalPart(
+    this.id,
+    this.name,
+    this.mime,
+    this.bytes,
+    this.sha, {
+    this.version,
+  });
+  final String? version;
   final String id;
   final String name;
   final String mime;
@@ -26,7 +34,14 @@ class OriginalPart {
         !(mime.startsWith('image/') || mime.startsWith('video/'))) {
       throw const FormatException('原件信息不完整');
     }
-    return OriginalPart(id, data['name'] as String, mime, bytes, sha);
+    return OriginalPart(
+      id,
+      data['name'] as String,
+      mime,
+      bytes,
+      sha,
+      version: data['version_id'] as String?,
+    );
   }
 }
 

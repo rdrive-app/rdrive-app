@@ -80,6 +80,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     _scrollController.addListener(_onScroll);
     _backupRevision = _controller.backup.revision;
     _controller.backup.addListener(_onBackupChanged);
+    _controller.localMediaRevision.addListener(_onLibraryChanged);
     if (widget.active) {
       _started = true;
       unawaited(_init());
@@ -102,8 +103,15 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
   void dispose() {
     _scrollController.removeListener(_onScroll);
     _controller.backup.removeListener(_onBackupChanged);
+    _controller.localMediaRevision.removeListener(_onLibraryChanged);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onLibraryChanged() {
+    if (mounted && _started) {
+      unawaited(_reloadAssets());
+    }
   }
 
   void _onBackupChanged() {

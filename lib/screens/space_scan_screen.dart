@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/api_client.dart';
 import '../state/app_controller.dart';
 import '../services/space_scan.dart';
+import '../services/album_trash.dart';
+import 'album_trash_screen.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
 import '../utils/formatters.dart';
@@ -27,6 +29,8 @@ class _SpaceScanScreenState extends State<SpaceScanScreen>
   final prefs = SharedPreferencesAsync();
   final groups = <SpaceReason?, List<SpaceItem>>{};
   late final String scope;
+  String get currentScope =>
+      'space_scan.${app.networkRouter.profile?.instanceId ?? app.api.baseUrl}.${app.user?.id}';
   final keep = <String>{};
   int days = 30;
   int total = 0;
@@ -40,16 +44,61 @@ class _SpaceScanScreenState extends State<SpaceScanScreen>
   bool permission = false;
   String? error;
   SpaceScan? scan;
+  bool trashSupported = false;
+  TrashReport? latest;
+  String? historyError;
+
+  Future<void> _history() async {
+    try {
+      final supported = await AlbumTrash.supported();
+      final record = supported ? await AlbumTrash.last(scope) : null;
+      if (!mounted || currentScope != scope) return;
+      setState(() {
+        trashSupported = supported;
+        latest = record;
+        historyError = null;
+      });
+      if (record != null) app.localMediaRevision.value++;
+    } catch (_) {
+      if (mounted) setState(() => historyError = '无法核实上次操作，请检查相册权限');
+    }
+  }
+
+  Future<void> _selectForTrash(List<SpaceItem> candidates) async {
+    final source = scan;
+    if (!AlbumTrash.enabled ||
+        !complete ||
+        !full ||
+        busy ||
+        source == null ||
+        source.stopped) {
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AlbumTrashScreen(
+          source: source,
+          scope: scope,
+          items: List.unmodifiable(candidates),
+          days: days,
+          albums: {...keep},
+        ),
+      ),
+    );
+    if (!mounted) return;
+    setState(_clear);
+    await _history();
+  }
 
   @override
   void initState() {
     super.initState();
-    scope =
-        'space_scan.${app.networkRouter.profile?.instanceId ?? app.api.baseUrl}.${app.user?.id}';
+    scope = currentScope;
     WidgetsBinding.instance.addObserver(this);
     app.addListener(_invalidate);
     app.networkRouter.addListener(_invalidate);
     unawaited(_load());
+    unawaited(_history());
   }
 
   Future<void> _load() async {
@@ -78,6 +127,15 @@ class _SpaceScanScreenState extends State<SpaceScanScreen>
   }
 
   void _invalidate() {
+    if (mounted && currentScope != scope) {
+      setState(() {
+        _clear();
+        latest = null;
+        loaded = false;
+        error = '请重新进入释放空间';
+      });
+      return;
+    }
     if (mounted && scan?.stopped == true) _cancel();
   }
 
@@ -186,7 +244,7 @@ class _SpaceScanScreenState extends State<SpaceScanScreen>
   }
 
   Future<void> _start({bool readAll = false}) async {
-    if (busy || !loaded) return;
+    if (busy || !loaded || currentScope != scope) return;
     final review = readAll
         ? {
             for (final item in groups[null] ?? <SpaceItem>[])
@@ -391,10 +449,43 @@ class _SpaceScanScreenState extends State<SpaceScanScreen>
                             onPressed: () => _start(readAll: true),
                           ),
                         ],
+                        if (AlbumTrash.enabled &&
+                            complete &&
+                            full &&
+                            candidates.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          if (!trashSupported)
+                            const Text('系统回收站需要 Android 11 或更高版本')
+                          else if (scan?.verified.length == candidates.length &&
+                              historyError == null)
+                            RDriveButton(
+                              label: '选择本机原件',
+                              onPressed: () => _selectForTrash(candidates),
+                            ),
+                        ],
                       ],
                     ),
                   ),
                   const SizedBox(height: 20),
+                  if (historyError != null)
+                    ListTile(
+                      title: Text(historyError!),
+                      trailing: const Text('重试'),
+                      onTap: _history,
+                    ),
+                  if (latest != null) ...[
+                    RDriveCard(
+                      padding: EdgeInsets.zero,
+                      child: ExpansionTile(
+                        title: const Text('上次清理结果'),
+                        subtitle: Text(
+                          formatDateTime(latest!.time.toIso8601String()),
+                        ),
+                        children: [TrashDetails(report: latest!)],
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                  ],
                   const RDriveSectionTitle('保护范围'),
                   RDriveCard(
                     child: Column(
