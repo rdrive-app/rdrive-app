@@ -136,9 +136,11 @@ class ApiClient {
     Map<String, String>? query,
     Map<String, String>? headers,
     bool vault = false,
+    bool noRedirect = false,
     Duration timeout = const Duration(seconds: 30),
   }) async {
     final request = http.Request(method, uri(path, query));
+    if (noRedirect) request.followRedirects = false;
     request.headers.addAll(headersFor(vault: vault));
     request.headers['Accept'] = 'application/json';
     if (headers != null) request.headers.addAll(headers);
@@ -452,6 +454,22 @@ class ApiClient {
         )
         .toList(growable: false);
   }
+
+  ApiClient scopedClient(String? credential) =>
+      ApiClient(client: _client)
+        ..configure(baseUrl: baseUrl, token: credential);
+
+  Future<Map<String, dynamic>> verificationRequest(
+    String path, {
+    Object? body,
+  }) async => _map(
+    await _request(
+      body == null ? 'GET' : 'POST',
+      path,
+      body: body,
+      noRedirect: true,
+    ),
+  );
 
   Future<MediaReconcileResult> reconcileMedia(List<String> nodeIds) async {
     final data = _map(

@@ -1,0 +1,147 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:rdrive_app/data/api_client.dart';
+import 'package:rdrive_app/services/original_check.dart';
+
+void main() {
+  final binary = Platform.environment['RDRIVE_TEST_BINARY'];
+  test(
+    'isolated server: two devices, rename, trash twice, restore and download',
+    () async {
+      final root = await Directory.systemTemp.createTemp('original-check-');
+      addTearDown(() => root.delete(recursive: true));
+      final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final address = '127.0.0.1:${socket.port}';
+      await socket.close();
+      final process = await Process.start(
+        File(binary!).absolute.path,
+        [],
+        workingDirectory: root.path,
+        includeParentEnvironment: false,
+        environment: {'RDRIVE_BIND': address, 'RDRIVE_DATA_DIR': root.path},
+      );
+      addTearDown(() async {
+        process.kill();
+        await process.exitCode;
+      });
+      final base = 'http://$address';
+      final api = ApiClient()..configure(baseUrl: base);
+      addTearDown(api.dispose);
+      for (var attempt = 0; attempt < 60; attempt++) {
+        try {
+          await api.health();
+          break;
+        } catch (_) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      }
+      final auth = await api.initialize(
+        username: 'tester',
+        password: base64Encode(
+          List.generate(24, (_) => Random.secure().nextInt(256)),
+        ),
+      );
+      api.setToken(auth['token']);
+      final instance = (await api.capabilities())['instance_id'] as String;
+      Future<OriginalCheck> phone(String name) async {
+        final session = await api.registerDevice(
+          name: name,
+          platform: 'android',
+          appVersion: '0.3.0',
+        );
+        return OriginalCheck(api, instance, auth['user']['id'], (
+          id: session['device']['id'] as String,
+          token: session['token'] as String,
+        ));
+      }
+
+      final first = await phone('first');
+      final second = await phone('second');
+      final bytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      );
+      final original = (
+        sha: sha256.convert(bytes).toString(),
+        size: bytes.length,
+      );
+      Future<String> uploadPartFile(
+        String name,
+        String type,
+        List<int> content,
+      ) async {
+        final upload = await api.verificationRequest(
+          '/api/v1/uploads',
+          body: {'name': name, 'size_bytes': content.length, 'mime_type': type},
+        );
+        await api.uploadPart(upload['id'], 1, Uint8List.fromList(content));
+        final done = await http.post(
+          Uri.parse('$base/api/v1/uploads/${upload["id"]}/complete'),
+          headers: api.authHeaders,
+        );
+        expect(done.statusCode, 200);
+        return jsonDecode(done.body)['node']['id'] as String;
+      }
+
+      final node = await uploadPartFile('first.png', 'image/png', bytes);
+      expect(await first.verify({'100': original}), {'100': 'uploaded'});
+      await api.renameNode(node, 'renamed.png');
+      expect(await second.verify({'200': original}), {'200': 'uploaded'});
+      await api.trashNode(node);
+      expect(await first.missingNodes({node}), {node});
+      expect(await first.verify({'100': original}), {'100': 'cloud_missing'});
+      expect(await first.verify({'100': original}), {'100': 'pending'});
+      await api.verificationRequest(
+        '/api/v1/trash/restore',
+        body: {
+          'ids': [node],
+        },
+      );
+      expect(await first.verify({'100': original}), {'100': 'uploaded'});
+      final restored = await http.get(
+        Uri.parse('$base/api/v1/nodes/$node/content'),
+        headers: api.authHeaders,
+      );
+      expect(sha256.convert(restored.bodyBytes).toString(), original.sha);
+      final cover = utf8.encode('cover-only');
+      final motion = utf8.encode('motion-only');
+      final imageNode = await uploadPartFile('live.HEIC', 'image/heic', cover);
+      final clipNode = await uploadPartFile(
+        'live.MOV',
+        'video/quicktime',
+        motion,
+      );
+      final imageDigest = (
+        sha: sha256.convert(cover).toString(),
+        size: cover.length,
+      );
+      final clipDigest = (
+        sha: sha256.convert(motion).toString(),
+        size: motion.length,
+      );
+      Future<String?> checkPair(Original expected) async {
+        final evidence = await first.verify(
+          {'301': imageDigest},
+          motions: {'301': expected},
+        );
+        return evidence['301'];
+      }
+
+      expect(await checkPair(clipDigest), 'partial');
+      await api.finalizeLivePhoto(
+        imageNodeId: imageNode,
+        motionNodeId: clipNode,
+      );
+      expect(await checkPair(clipDigest), 'uploaded');
+      expect(await checkPair(original), 'mismatch');
+      await api.trashNode(clipNode);
+      expect(await checkPair(clipDigest), 'partial');
+    },
+    skip: binary == null,
+  );
+}

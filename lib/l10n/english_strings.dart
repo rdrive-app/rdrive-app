@@ -4,6 +4,29 @@ const Map<String, String> englishStrings = {
 };
 
 const Map<String, String> _overrides = {
+  '补传': 'Re-upload',
+  '连接失败': 'Connection failed',
+  '核实结果已变化': 'Verification results changed',
+  '实况照片缺少动态部分或配对错误': 'Live Photo motion is missing or mismatched',
+  '实况照片待修复': 'Live Photo needs repair',
+  '实况照片缺少动态部分': 'Missing Live Photo motion',
+  '实况照片配对不一致': 'Live Photo pairing mismatch',
+  '本机原件不可读': 'Local original unreadable',
+  '当前服务器与登录实例不符': 'Server identity mismatch',
+  '当前服务器与登录实例不符，已阻止切换': 'Server identity mismatch; switching blocked',
+  '显示更多': 'Show more',
+  '补传原件': 'Re-upload original',
+  '目录引用缺失': 'Missing location',
+  '未找到原件': 'Original not found',
+  '仅核对目录 · 请在网络与服务器中创建后台同步凭据':
+      'Locations only · Create a background credential in Network & Server',
+  '仅核对目录 · 请重新绑定设备凭据': 'Locations only · Reconnect this device',
+  '仅核对目录 · 尚未确认服务器身份': 'Locations only · Server identity not confirmed',
+  '仅核对目录 · 无可用的原件核验能力或指纹': 'Locations only · Original verification unavailable',
+  '补传尚未核实，请重新对账': 'Upload not verified. Check again.',
+  '无法补传，请检查本机原件和权限': 'Check the local original and media permissions.',
+  '对账未完成，请检查网络或登录状态': 'Check your network or sign in again.',
+  '对账未完成，请检查服务器与本机记录': 'Check the server and local records.',
   '设置': 'Settings',
   '上传': 'Upload',
   '上传文件': 'Upload files',
@@ -124,6 +147,8 @@ const Map<String, String> _overrides = {
   '请求超时，请检查服务器地址与网络':
       'Request timed out. Check the server address and network.',
   '两个地址当前都无法连接': 'Neither address is currently reachable',
+  '两个地址当前都无法连接，未切换': 'Neither address is currently reachable; nothing changed',
+  '未能验证服务器实例身份，未切换': 'Could not verify the server instance; nothing changed',
   '无法连接服务器，请检查服务器地址与网络':
       'Unable to reach the server. Check the server address and network.',
   ' · 实况': ' · Live',
@@ -255,6 +280,8 @@ const Map<String, String> _translatedStrings = {
   "存储空间": "Storage",
   "存在同名文件": "A file with this name already exists",
   "实例一致": "Instance verified",
+  "实例已验证": "Instance verified",
+  "未能验证实例身份": "Instance could not be verified",
   "实例不一致，已阻止切换": "Instance mismatch; switching blocked",
   "实况": "Live",
   "实况时长": "Live duration",

@@ -14,6 +14,7 @@ import '../data/local_database.dart';
 import '../data/models.dart';
 import '../data/repositories.dart';
 import '../services/background_backup.dart';
+import '../services/original_check.dart';
 import '../utils/media_grouping.dart';
 import '../widgets/rdrive_file_icon.dart';
 import 'transfer_controller.dart';
@@ -170,6 +171,9 @@ class _CandidateCollection {
 
 class BackupController extends ChangeNotifier {
   BackupController({
+    this.ownerId,
+    this.instanceId,
+    this.deviceKey,
     required this.photos,
     required this.files,
     required this.transfers,
@@ -178,6 +182,19 @@ class BackupController extends ChangeNotifier {
   });
 
   final PhotoRepository photos;
+  final String Function()? ownerId;
+  final String Function()? instanceId;
+  final Future<DeviceKey?> Function()? deviceKey;
+  CheckMode? checkMode;
+  int verifiedCount = 0;
+  int uncheckedCount = 0;
+  int unavailableCount = 0;
+  Set<String> missingOriginals = {};
+  Set<String> incompleteLivePhotos = {};
+  bool needsRepair(String id) =>
+      missingOriginals.contains(id) || incompleteLivePhotos.contains(id);
+  Set<String> missingLocations = {};
+  String? checkError;
   final FileRepository files;
   final TransferController transfers;
   final LocalDatabase db;
@@ -551,7 +568,9 @@ class BackupController extends ChangeNotifier {
       now: DateTime.now().millisecondsSinceEpoch,
     );
     final runnable = <_BackupCandidate>[];
+    final held = await db.photoCloudMissingIds();
     for (final job in due) {
+      if (held.contains(job.assetId)) continue;
       if (preferences.syncScope == BackupSyncScope.selectedAlbums &&
           (job.albumId == null || !selectedAlbumIds.contains(job.albumId))) {
         continue;
@@ -656,99 +675,256 @@ class BackupController extends ChangeNotifier {
     }
   }
 
-  Future<void> reconcileNow() async {
-    if (_reconciling || transfers.api.token == null) return;
+  Future<Set<String>> _restoreFingerprints(
+    Iterable<String> ids,
+    Set<String> pairedIds,
+    bool Function() current,
+  ) async {
+    final unreadable = <String>{};
+    if (ids.isEmpty || !current()) return unreadable;
+    final permission = await photos.currentPermission();
+    if (!permission.hasAccess) return ids.toSet();
+    for (final id in ids) {
+      unreadable.add(id);
+      if (!current()) return unreadable;
+      try {
+        final asset = await AssetEntity.fromId(id);
+        if (asset == null) continue;
+        final origin = await photos.originFiles(asset);
+        if (origin == null || !current()) continue;
+        if (asset.isLivePhoto || origin.motion != null) {
+          pairedIds.add(id);
+          if (origin.motion == null) continue;
+          await _fileFingerprint(id, 'motion', origin.motion!);
+        }
+        if (!current()) return unreadable;
+        await _fileFingerprint(id, 'media', origin.image);
+        unreadable.remove(id);
+      } on Exception {
+        continue;
+      }
+    }
+    return unreadable;
+  }
+
+  Future<void> reconcileNow({bool restoreFingerprints = false}) async {
+    final api = transfers.api;
+    final token = api.token;
+    final endpoint = api.baseUrl;
+    final owner = ownerId?.call() ?? '';
+    final instance = instanceId?.call() ?? '';
+    if (_running || _reconciling || token == null || _disposed) return;
+    bool current() =>
+        !_disposed &&
+        api.token == token &&
+        api.baseUrl == endpoint &&
+        (ownerId?.call() ?? '') == owner &&
+        (instanceId?.call() ?? '') == instance;
     _reconciling = true;
-    var needsRepair = false;
+    lastReconcileAt = null;
+    checkError = null;
+    checkMode = null;
+    missingOriginals = {};
+    unavailableCount = 0;
+    incompleteLivePhotos = {};
+    missingLocations = {};
+    verifiedCount = uncheckedCount = 0;
     notifyListeners();
     try {
+      final key = await deviceKey?.call();
+      if (!current()) return;
       final bindings = await db.photoBackupBindings();
-      final byNode = <String, List<PhotoBackupBinding>>{};
-      for (final binding in bindings) {
-        byNode.putIfAbsent(binding.nodeId, () => []).add(binding);
-      }
-      final references = await db.readyBackupReferenceBindings();
-      final referencesByNode = <String, List<BackupReferenceBinding>>{};
-      for (final reference in references) {
-        referencesByNode.putIfAbsent(reference.nodeId, () => []).add(reference);
-      }
-      final nodeIds = {
-        ...byNode.keys,
-        ...referencesByNode.keys,
-      }.toList(growable: false);
-      final active = <String>{};
-      final missing = <String>{};
-      for (var offset = 0; offset < nodeIds.length; offset += 200) {
-        final end = (offset + 200).clamp(0, nodeIds.length);
-        final result = await transfers.api.reconcileMedia(
-          nodeIds.sublist(offset, end),
-        );
-        active.addAll(result.activeIds);
-        missing.addAll(result.missingIds);
-      }
-      for (final nodeId in active) {
-        for (final binding in byNode[nodeId] ?? const <PhotoBackupBinding>[]) {
-          if (binding.status == 'cloud_missing') {
-            await db.markPhotoVerified(binding.assetId, status: 'backed_up');
-            await db.deleteBackupJob(binding.assetId);
-          }
-        }
-      }
-      for (final nodeId in missing) {
-        for (final binding in byNode[nodeId] ?? const <PhotoBackupBinding>[]) {
-          await db.markPhotoCloudMissing(binding.assetId);
-          await db.clearBackupReferencesForAsset(binding.assetId);
-          await db.enqueueBackupJob(assetId: binding.assetId);
-        }
-      }
-      final primaryMissing = {
-        for (final nodeId in missing)
-          for (final binding in byNode[nodeId] ?? const <PhotoBackupBinding>[])
-            binding.assetId,
+      final refs = await db.readyBackupReferenceBindings();
+      final paired = {
+        for (final ref in refs)
+          if (ref.role == 'motion') ref.assetId,
       };
-      final assetsWithMissingReferences = <String>{};
-      for (final nodeId in missing) {
-        for (final reference
-            in referencesByNode[nodeId] ?? const <BackupReferenceBinding>[]) {
-          if (primaryMissing.contains(reference.assetId)) continue;
-          await db.markBackupReferenceMissing(
-            assetId: reference.assetId,
-            albumId: reference.albumId,
-            role: reference.role,
-          );
-          assetsWithMissingReferences.add(reference.assetId);
+      final scope = '$instance:$owner:${key?.id}';
+      var fingerprints = await db.originalFingerprints(scope);
+      final canRestoreLocal = restoreFingerprints && key != null && current();
+      final unavailable = <String>{
+        if (!canRestoreLocal)
+          for (final row in fingerprints)
+            if (row['result'] == 'local_unavailable') row['asset_id'] as String,
+      };
+      if (canRestoreLocal) {
+        final ids = bindings.map((binding) => binding.assetId);
+        if (ids.isNotEmpty) {
+          unavailable.addAll(await _restoreFingerprints(ids, paired, current));
+          if (!current()) return;
+          fingerprints = await db.originalFingerprints(scope);
         }
       }
-      for (final assetId in assetsWithMissingReferences) {
-        final targets = await db.backupTargets(assetId);
-        await db.enqueueBackupJob(
-          assetId: assetId,
-          albumId: targets.isEmpty ? null : targets.first.albumId,
-          albumName: targets.isEmpty ? null : targets.first.albumName,
-          targets: targets,
-        );
+      final items = <String, Original>{};
+      final motions = <String, Original>{};
+      final validDigest = RegExp(r'^[a-fA-F0-9]{64}$');
+      final previous = <String>{};
+      for (final row in fingerprints) {
+        final id = row['asset_id'] as String;
+        if (unavailable.contains(id)) continue;
+        final sha = row['sha256'] as String;
+        final size = row['size_bytes'] as int;
+        final clipSize = row['clip_size'] as int?;
+        final clipSha = row['clip_sha'] as String?;
+        if (size <= 0 || !validDigest.hasMatch(sha)) continue;
+        if (paired.contains(id) || clipSha != null) {
+          if (clipSize == null ||
+              clipSize <= 0 ||
+              clipSha == null ||
+              !validDigest.hasMatch(clipSha)) {
+            continue;
+          }
+          motions[id] = (sha: clipSha, size: clipSize);
+        }
+        items[id] = (sha: sha, size: size);
+        if (row['result'] == 'missing') previous.add(id);
       }
-      needsRepair = missing.isNotEmpty;
+      if (!current()) return;
+      final checker = OriginalCheck(
+        api.scopedClient(token),
+        instance,
+        owner,
+        key,
+      );
+      final statuses = await checker.verify(items, motions: motions);
+      if (!current() || key != await deviceKey?.call() || !current()) return;
+      final absent = await checker.missingNodes({
+        for (final b in bindings) b.nodeId,
+        for (final r in refs) r.nodeId,
+      });
+      if (!current() || key != await deviceKey?.call() || !current()) return;
+      final locations = {
+        for (final r in refs)
+          if (absent.contains(r.nodeId)) r.assetId,
+      };
+      final missing = <String>{};
+      final incomplete = <String>{};
+      final verified = <String>{};
+      for (final b in bindings) {
+        final id = b.assetId;
+        if (unavailable.contains(id)) continue;
+        final absentNode = absent.contains(b.nodeId);
+        if (absentNode) locations.add(id);
+        if (statuses[id] == 'partial' || statuses[id] == 'mismatch') {
+          incomplete.add(id);
+          continue;
+        }
+        final evidence = classifyOriginal(
+          statuses[id],
+          previous.contains(id) || b.status == 'cloud_missing',
+          absentNode,
+        );
+        if (evidence == OriginalEvidence.verified) verified.add(id);
+        if (evidence == OriginalEvidence.missing) missing.add(id);
+      }
+      await db.saveOriginalChecks(
+        scope,
+        bindings,
+        {
+          for (final row in fingerprints)
+            row['asset_id'] as String: row['sha256'] as String,
+        },
+        verified,
+        missing,
+        unavailable,
+        current,
+      );
+      if (!current()) return;
+      checkMode = checker.mode;
+      missingOriginals = missing;
+      unavailableCount = unavailable.length;
+      incompleteLivePhotos = incomplete;
+      missingLocations = locations.difference(missing).difference(incomplete);
+      verifiedCount = verified.length;
+      uncheckedCount = bindings.length - verified.length - missing.length;
       lastReconcileAt = DateTime.now();
       _revision++;
     } on ApiException catch (error) {
+      if (!current()) return;
       if (error.isUnauthorized) onUnauthorized?.call();
-      _lastMessage = '远端对账失败：${error.message}';
-    } catch (error) {
-      _lastMessage = '远端对账失败：$error';
+      checkError = '对账未完成，请检查网络或登录状态';
+    } on FormatException catch (error) {
+      if (!current()) return;
+      checkError = error.message == 'instance'
+          ? '当前服务器与登录实例不符'
+          : '对账未完成，请检查服务器与本机记录';
+    } catch (_) {
+      if (!current()) return;
+      checkError = '对账未完成，请检查服务器与本机记录';
     } finally {
       _reconciling = false;
-      await _refreshJobSummary();
-      notifyListeners();
-      if (needsRepair) {
-        unawaited(maybeAutoBackup());
+      if (!_disposed) {
+        await _refreshJobSummary();
+        if (!_disposed) notifyListeners();
       }
     }
+  }
+
+  Future<void> repairOriginal(String id) async {
+    if (_running || _reconciling || !needsRepair(id)) {
+      throw StateError('核实结果已变化');
+    }
+    final asset = await AssetEntity.fromId(id);
+    if (asset == null) throw StateError('本机原件不可用');
+    final session = transfers.api.token;
+    final endpoint = transfers.api.baseUrl;
+    final expectedOwner = ownerId?.call();
+    final expectedKey = await deviceKey?.call();
+    bool current() =>
+        !_disposed &&
+        session != null &&
+        expectedOwner == ownerId?.call() &&
+        transfers.api.token == session &&
+        transfers.api.baseUrl == endpoint;
+    final files = await photos.originFiles(asset);
+    final saved = await db.mediaFingerprint(assetId: id, role: 'media');
+    if (files == null ||
+        saved == null ||
+        await sha256File(files.image) != saved.sha256) {
+      throw StateError('本机原件已变化');
+    }
+    if (incompleteLivePhotos.contains(id) || files.motion != null) {
+      final clip = await db.mediaFingerprint(assetId: id, role: 'motion');
+      if (files.motion == null ||
+          clip == null ||
+          await sha256File(files.motion!) != clip.sha256) {
+        throw StateError('实况照片动态部分不可用');
+      }
+    }
+    if (!current() || expectedKey != await deviceKey?.call() || !current()) {
+      throw StateError('session');
+    }
+    await reconcileNow();
+    if (!current() || lastReconcileAt == null) throw StateError('核实结果已变化');
+    if (!needsRepair(id)) return;
+    final refs = (await db.readyBackupReferenceBindings())
+        .where((ref) => ref.assetId == id)
+        .toList();
+    final absent = await OriginalCheck(
+      transfers.api.scopedClient(transfers.api.token),
+      '',
+      '',
+      null,
+    ).missingNodes({for (final ref in refs) ref.nodeId});
+    if (!current() || !needsRepair(id)) return;
+    for (final ref in refs) {
+      if (absent.contains(ref.nodeId)) {
+        await db.markBackupReferenceMissing(
+          assetId: id,
+          albumId: ref.albumId,
+          role: ref.role,
+        );
+      }
+    }
+    if (!current()) return;
+    await backupAssets([asset], confirmedRepair: id);
+    await reconcileNow();
   }
 
   Future<BackupRunResult> backupAssets(
     Iterable<AssetEntity> source, {
     bool automatic = false,
+    String? confirmedRepair,
   }) async {
     if (_running) {
       return const BackupRunResult(
@@ -762,7 +938,11 @@ class BackupController extends ChangeNotifier {
     final seen = <String>{};
     final assets = <AssetEntity>[];
     for (final asset in source) {
-      if (backedUp.contains(asset.id) || !seen.add(asset.id)) continue;
+      if (!seen.add(asset.id)) continue;
+      if (backedUp.contains(asset.id) &&
+          (confirmedRepair != asset.id || !needsRepair(asset.id))) {
+        continue;
+      }
       assets.add(asset);
     }
     if (assets.isEmpty) {
@@ -831,6 +1011,7 @@ class BackupController extends ChangeNotifier {
 
   Future<_CandidateCollection> _collectPending() async {
     final backedUp = await photos.backedUpIds();
+    backedUp.addAll(await db.photoCloudMissingIds());
     final candidates = <_BackupCandidate>[];
     final candidateIndex = <String, int>{};
 

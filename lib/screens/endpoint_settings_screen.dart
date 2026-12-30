@@ -163,11 +163,15 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
       final result = await _controller.networkRouter.testProfile(_profile());
       if (!mounted) return result;
       setState(() => _test = result);
-      if (!result.instanceMatches) {
-        setState(() => _error = '内网与公网地址不是同一个 RDrive 实例，已拒绝切换');
-      } else if (!result.publicProbe.reachable &&
-          !(result.privateProbe?.reachable ?? false)) {
-        setState(() => _error = '两个地址当前都无法连接');
+      switch (result.identityStatus) {
+        case EndpointIdentityStatus.mismatch:
+          setState(() => _error = '当前服务器与登录实例不符，已阻止切换');
+        case EndpointIdentityStatus.unavailable when !result.anyReachable:
+          setState(() => _error = '两个地址当前都无法连接，未切换');
+        case EndpointIdentityStatus.unavailable:
+          setState(() => _error = '未能验证服务器实例身份，未切换');
+        case EndpointIdentityStatus.verified:
+          break;
       }
       return result;
     } finally {
@@ -188,19 +192,19 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
     try {
       final result = await _testProfile();
       if (!mounted) return;
-      if (result != null && !result.instanceMatches) return;
-      final privateReachable = result?.privateProbe?.reachable ?? false;
-      final publicReachable = result?.publicProbe.reachable ?? false;
-      final instanceId =
-          result?.publicProbe.instanceId ??
-          result?.privateProbe?.instanceId ??
-          _controller.networkRouter.profile?.instanceId ??
-          '';
-      await _controller.networkRouter.saveProfile(
-        _profile().copyWith(instanceId: instanceId),
-      );
+      if (result == null || !result.identityVerified) return;
+      final privateReachable = result.privateProbe?.reachable ?? false;
+      final publicReachable = result.publicProbe.reachable;
+      final router = _controller.networkRouter;
+      final pinned = router.profile?.instanceId ?? '';
+      final instanceId = pinned.isNotEmpty
+          ? pinned
+          : result.publicProbe.instanceId ?? '';
+      await router.saveProfile(_profile().copyWith(instanceId: instanceId));
+      await _controller.authStore.saveServerUrl(router.profile!.publicUrl);
       if (!mounted) return;
-      final reachable = publicReachable || privateReachable;
+      final reachable =
+          router.lastError == null && (publicReachable || privateReachable);
       showRDriveToast(
         context,
         reachable ? '已保存并应用' : '已保存，当前地址不可达',
@@ -217,340 +221,352 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = RDriveColors.of(context);
-    return Scaffold(
-      backgroundColor: colors.shell,
-      body: SafeArea(
-        child: Column(
-          children: [
-            RDriveTopBar(
-              title: '网络与服务器',
-              leading: RDriveIconButton(
-                icon: PhosphorIconsRegular.arrowLeft,
-                tooltip: '返回',
-                onPressed: () => Navigator.of(context).pop(),
+    return PopScope<Object?>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+          FocusManager.instance.primaryFocus?.unfocus();
+          return;
+        }
+        Navigator.of(context).pop();
+      },
+      child: Scaffold(
+        backgroundColor: colors.shell,
+        body: SafeArea(
+          child: Column(
+            children: [
+              RDriveTopBar(
+                title: '网络与服务器',
+                leading: RDriveIconButton(
+                  icon: PhosphorIconsRegular.arrowLeft,
+                  tooltip: '返回',
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
               ),
-            ),
-            Expanded(
-              child: ListenableBuilder(
-                listenable: _controller.networkRouter,
-                builder: (context, _) {
-                  final router = _controller.networkRouter;
-                  return ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-                    children: [
-                      _RouteStatusCard(router: router),
-                      const SizedBox(height: 20),
-                      const RDriveSectionTitle('自动切换'),
-                      RDriveCard(
-                        padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: colors.secondary,
-                                borderRadius: BorderRadius.circular(10),
+              Expanded(
+                child: ListenableBuilder(
+                  listenable: _controller.networkRouter,
+                  builder: (context, _) {
+                    final router = _controller.networkRouter;
+                    return ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+                      children: [
+                        _RouteStatusCard(router: router),
+                        const SizedBox(height: 20),
+                        const RDriveSectionTitle('自动切换'),
+                        RDriveCard(
+                          padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: colors.secondary,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                alignment: Alignment.center,
+                                child: Icon(
+                                  PhosphorIconsRegular.arrowsDownUp,
+                                  size: 17,
+                                  color: colors.mutedForeground,
+                                ),
                               ),
-                              alignment: Alignment.center,
-                              child: Icon(
-                                PhosphorIconsRegular.arrowsDownUp,
-                                size: 17,
-                                color: colors.mutedForeground,
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '按 Wi-Fi 切换',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: colors.foreground,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      _autoSwitch
+                                          ? '受信任 Wi-Fi 下使用内网地址'
+                                          : '始终使用外网地址',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        height: 1.35,
+                                        color: colors.mutedForeground,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                              RDriveSwitch(
+                                value: _autoSwitch,
+                                onChanged: (value) =>
+                                    setState(() => _autoSwitch = value),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        const RDriveSectionTitle('服务器端点'),
+                        RDriveCard(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              RDriveTextField(
+                                controller: _publicController,
+                                label: '外网地址',
+                                hintText: 'https://drive.example.com',
+                                prefixIcon: PhosphorIconsRegular.link,
+                                keyboardType: TextInputType.url,
+                              ),
+                              const SizedBox(height: 12),
+                              RDriveTextField(
+                                controller: _privateController,
+                                label: '内网地址',
+                                hintText: 'http://192.168.1.20:2778',
+                                prefixIcon: PhosphorIconsRegular.wifiHigh,
+                                keyboardType: TextInputType.url,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        const RDriveSectionTitle('受信任 Wi-Fi'),
+                        RDriveCard(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
                                 children: [
-                                  Text(
-                                    '按 Wi-Fi 切换',
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w500,
-                                      color: colors.foreground,
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '当前 Wi-Fi',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: colors.mutedForeground,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          router.connectedWifiName ?? '未识别',
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: colors.foreground,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    _autoSwitch
-                                        ? '受信任 Wi-Fi 下使用内网地址'
-                                        : '始终使用外网地址',
+                                  RDriveButton(
+                                    label: '使用当前 Wi-Fi',
+                                    icon: PhosphorIconsRegular.wifiHigh,
+                                    variant: RDriveButtonVariant.secondary,
+                                    compact: true,
+                                    onPressed: _addCurrentWifi,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              if (_trustedWifi.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: Text(
+                                    '暂无受信任 Wi-Fi',
                                     style: TextStyle(
-                                      fontSize: 11.5,
-                                      height: 1.35,
+                                      fontSize: 12,
+                                      height: 1.45,
                                       color: colors.mutedForeground,
+                                    ),
+                                  ),
+                                )
+                              else
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      for (final name in _trustedWifi)
+                                        Container(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            10,
+                                            5,
+                                            4,
+                                            5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: colors.secondary,
+                                            borderRadius: BorderRadius.circular(
+                                              9,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                PhosphorIconsRegular.wifiHigh,
+                                                size: 13,
+                                                color: colors.primary,
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                name,
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  color: colors.foreground,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 2),
+                                              RDriveIconButton(
+                                                icon: PhosphorIconsRegular.x,
+                                                tooltip: '移除 $name',
+                                                size: 24,
+                                                iconSize: 12,
+                                                color: colors.mutedForeground,
+                                                onPressed: () =>
+                                                    _removeWifi(name),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: RDriveTextField(
+                                      controller: _wifiInputController,
+                                      hintText: '输入 Wi-Fi 名称',
+                                      prefixIcon: PhosphorIconsRegular.wifiHigh,
+                                      textInputAction: TextInputAction.done,
+                                      onSubmitted: _addWifiNames,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  RDriveIconButton(
+                                    icon: PhosphorIconsRegular.check,
+                                    tooltip: '添加 Wi-Fi',
+                                    color: colors.primary,
+                                    background: colors.accent,
+                                    onPressed: () => _addWifiNames(
+                                      _wifiInputController.text,
                                     ),
                                   ),
                                 ],
                               ),
-                            ),
-                            RDriveSwitch(
-                              value: _autoSwitch,
-                              onChanged: (value) =>
-                                  setState(() => _autoSwitch = value),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 20),
-                      const RDriveSectionTitle('服务器端点'),
-                      RDriveCard(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            RDriveTextField(
-                              controller: _publicController,
-                              label: '外网地址',
-                              hintText: 'https://drive.example.com',
-                              prefixIcon: PhosphorIconsRegular.link,
-                              keyboardType: TextInputType.url,
-                            ),
-                            const SizedBox(height: 12),
-                            RDriveTextField(
-                              controller: _privateController,
-                              label: '内网地址',
-                              hintText: 'http://192.168.1.20:2778',
-                              prefixIcon: PhosphorIconsRegular.wifiHigh,
-                              keyboardType: TextInputType.url,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      const RDriveSectionTitle('受信任 Wi-Fi'),
-                      RDriveCard(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        '当前 Wi-Fi',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: colors.mutedForeground,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        router.connectedWifiName ?? '未识别',
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: colors.foreground,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                RDriveButton(
-                                  label: '使用当前 Wi-Fi',
-                                  icon: PhosphorIconsRegular.wifiHigh,
-                                  variant: RDriveButtonVariant.secondary,
-                                  compact: true,
-                                  onPressed: _addCurrentWifi,
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            if (_trustedWifi.isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 12),
-                                child: Text(
-                                  '暂无受信任 Wi-Fi',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    height: 1.45,
-                                    color: colors.mutedForeground,
-                                  ),
-                                ),
-                              )
-                            else
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 12),
-                                child: Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    for (final name in _trustedWifi)
-                                      Container(
-                                        padding: const EdgeInsets.fromLTRB(
-                                          10,
-                                          5,
-                                          4,
-                                          5,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: colors.secondary,
-                                          borderRadius: BorderRadius.circular(
-                                            9,
-                                          ),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(
-                                              PhosphorIconsRegular.wifiHigh,
-                                              size: 13,
-                                              color: colors.primary,
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Text(
-                                              name,
-                                              style: TextStyle(
-                                                fontSize: 12.5,
-                                                color: colors.foreground,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 2),
-                                            RDriveIconButton(
-                                              icon: PhosphorIconsRegular.x,
-                                              tooltip: '移除 $name',
-                                              size: 24,
-                                              iconSize: 12,
-                                              color: colors.mutedForeground,
-                                              onPressed: () =>
-                                                  _removeWifi(name),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: RDriveTextField(
-                                    controller: _wifiInputController,
-                                    hintText: '输入 Wi-Fi 名称',
-                                    prefixIcon: PhosphorIconsRegular.wifiHigh,
-                                    textInputAction: TextInputAction.done,
-                                    onSubmitted: _addWifiNames,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                RDriveIconButton(
-                                  icon: PhosphorIconsRegular.check,
-                                  tooltip: '添加 Wi-Fi',
-                                  color: colors.primary,
-                                  background: colors.accent,
-                                  onPressed: () =>
-                                      _addWifiNames(_wifiInputController.text),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      const RDriveSectionTitle('后台同步凭据'),
-                      RDriveCard(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  _hasDeviceCredential
-                                      ? PhosphorIconsRegular.lock
-                                      : PhosphorIconsRegular.lock,
-                                  size: 19,
-                                  color: _hasDeviceCredential
-                                      ? colors.primary
-                                      : colors.mutedForeground,
-                                ),
-                                const SizedBox(width: 9),
-                                Expanded(
-                                  child: Text(
+                        const SizedBox(height: 20),
+                        const RDriveSectionTitle('后台同步凭据'),
+                        RDriveCard(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
                                     _hasDeviceCredential
-                                        ? '已启用 · ${_shortId(_deviceId)}'
-                                        : '未启用',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: colors.foreground,
+                                        ? PhosphorIconsRegular.lock
+                                        : PhosphorIconsRegular.lock,
+                                    size: 19,
+                                    color: _hasDeviceCredential
+                                        ? colors.primary
+                                        : colors.mutedForeground,
+                                  ),
+                                  const SizedBox(width: 9),
+                                  Expanded(
+                                    child: Text(
+                                      _hasDeviceCredential
+                                          ? '已启用 · ${_shortId(_deviceId)}'
+                                          : '未启用',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: colors.foreground,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            RDriveButton(
-                              label: _hasDeviceCredential ? '移除凭据' : '创建凭据',
-                              icon: _hasDeviceCredential
-                                  ? PhosphorIconsRegular.trash
-                                  : PhosphorIconsRegular.lock,
-                              variant: _hasDeviceCredential
-                                  ? RDriveButtonVariant.dangerGhost
-                                  : RDriveButtonVariant.secondary,
-                              compact: true,
-                              loading: _deviceBusy,
-                              expanded: true,
-                              onPressed: _deviceBusy
-                                  ? null
-                                  : _hasDeviceCredential
-                                  ? _revokeDevice
-                                  : _registerDevice,
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (_error != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _error!,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: colors.destructive,
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              RDriveButton(
+                                label: _hasDeviceCredential ? '移除凭据' : '创建凭据',
+                                icon: _hasDeviceCredential
+                                    ? PhosphorIconsRegular.trash
+                                    : PhosphorIconsRegular.lock,
+                                variant: _hasDeviceCredential
+                                    ? RDriveButtonVariant.dangerGhost
+                                    : RDriveButtonVariant.secondary,
+                                compact: true,
+                                loading: _deviceBusy,
+                                expanded: true,
+                                onPressed: _deviceBusy
+                                    ? null
+                                    : _hasDeviceCredential
+                                    ? _revokeDevice
+                                    : _registerDevice,
+                              ),
+                            ],
                           ),
                         ),
-                      ],
-                      if (_test != null) ...[
-                        const SizedBox(height: 16),
-                        _ProbeResultCard(result: _test!),
-                      ],
-                      const SizedBox(height: 20),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: RDriveButton(
-                              label: '测试连接',
-                              icon: PhosphorIconsRegular.wifiHigh,
-                              variant: RDriveButtonVariant.secondary,
-                              loading: _testing,
-                              expanded: true,
-                              onPressed: _testing ? null : _testProfile,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: RDriveButton(
-                              label: '保存并应用',
-                              icon: PhosphorIconsRegular.check,
-                              loading: _saving,
-                              expanded: true,
-                              onPressed: _saving ? null : _save,
+                        if (_error != null) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            _error!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: colors.destructive,
                             ),
                           ),
                         ],
-                      ),
-                    ],
-                  );
-                },
+                        if (_test != null) ...[
+                          const SizedBox(height: 16),
+                          _ProbeResultCard(result: _test!),
+                        ],
+                        const SizedBox(height: 20),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: RDriveButton(
+                                label: '测试连接',
+                                icon: PhosphorIconsRegular.wifiHigh,
+                                variant: RDriveButtonVariant.secondary,
+                                loading: _testing,
+                                expanded: true,
+                                onPressed: _testing ? null : _testProfile,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: RDriveButton(
+                                label: '保存并应用',
+                                icon: PhosphorIconsRegular.check,
+                                loading: _saving,
+                                expanded: true,
+                                onPressed: _saving ? null : _save,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -700,12 +716,18 @@ class _ProbeResultCard extends StatelessWidget {
           row('公网', result.publicProbe),
           if (result.privateProbe != null) row('内网', result.privateProbe!),
           Text(
-            result.instanceMatches ? '实例一致' : '实例不一致，已阻止切换',
+            switch (result.identityStatus) {
+              EndpointIdentityStatus.verified => '实例已验证',
+              EndpointIdentityStatus.mismatch => '实例不一致，已阻止切换',
+              EndpointIdentityStatus.unavailable => '未能验证实例身份',
+            },
             style: TextStyle(
               fontSize: 11,
-              color: result.instanceMatches
-                  ? colors.mutedForeground
-                  : colors.destructive,
+              color: switch (result.identityStatus) {
+                EndpointIdentityStatus.verified => colors.mutedForeground,
+                EndpointIdentityStatus.mismatch => colors.destructive,
+                EndpointIdentityStatus.unavailable => colors.warning,
+              },
             ),
           ),
         ],

@@ -20,16 +20,24 @@ class EndpointProbe {
   final String? error;
 }
 
+enum EndpointIdentityStatus { verified, mismatch, unavailable }
+
 class EndpointProfileTest {
   const EndpointProfileTest({
     required this.publicProbe,
     this.privateProbe,
-    this.instanceMatches = true,
+    required this.identityStatus,
   });
 
   final EndpointProbe publicProbe;
   final EndpointProbe? privateProbe;
-  final bool instanceMatches;
+  final EndpointIdentityStatus identityStatus;
+
+  bool get anyReachable =>
+      publicProbe.reachable || (privateProbe?.reachable ?? false);
+  bool get identityVerified =>
+      identityStatus == EndpointIdentityStatus.verified;
+  bool get instanceMatches => identityStatus == EndpointIdentityStatus.verified;
 }
 
 class NetworkRouter extends ChangeNotifier {
@@ -54,10 +62,12 @@ class NetworkRouter extends ChangeNotifier {
   EndpointRoute route = EndpointRoute.public;
   String? connectedWifiName;
   String? lastError;
+  bool instanceConflict = false;
   bool switching = false;
   bool allowPermissionPrompt = true;
   StreamSubscription<List<ConnectivityResult>>? _subscription;
   Future<void>? _refreshFuture;
+  EndpointProfile? _probingProfile;
   bool _disposed = false;
 
   String get activeUrl => api.baseUrl;
@@ -67,8 +77,11 @@ class NetworkRouter extends ChangeNotifier {
     String? instanceId,
   }) async {
     final loaded = await profileStore.load(fallbackPublicUrl: publicUrl);
+    final restored = instanceId == null && loaded.instanceId.isNotEmpty;
     profile = loaded.copyWith(
-      publicUrl: ApiClient.normalizeBaseUrl(publicUrl),
+      publicUrl: restored
+          ? loaded.publicUrl
+          : ApiClient.normalizeBaseUrl(publicUrl),
       instanceId: instanceId?.isNotEmpty == true
           ? instanceId
           : loaded.instanceId,
@@ -82,6 +95,10 @@ class NetworkRouter extends ChangeNotifier {
   }
 
   Future<void> saveProfile(EndpointProfile value) async {
+    final pinned = profile?.instanceId ?? '';
+    if (pinned.isNotEmpty && value.instanceId != pinned) {
+      throw const FormatException('instance');
+    }
     final normalized = value.copyWith(
       publicUrl: ApiClient.normalizeBaseUrl(value.publicUrl),
       privateUrl: value.privateUrl.trim().isEmpty
@@ -109,26 +126,46 @@ class NetworkRouter extends ChangeNotifier {
     final privateProbe = normalized.privateUrl.isEmpty
         ? null
         : await probe(normalized.privateUrl);
-    final expected = normalized.instanceId.isNotEmpty
+    final pinned = profile?.instanceId ?? '';
+    final expected = pinned.isNotEmpty
+        ? pinned
+        : normalized.instanceId.isNotEmpty
         ? normalized.instanceId
         : publicProbe.instanceId;
-    final matches =
+    final reachable = [
+      if (publicProbe.reachable) publicProbe,
+      if (privateProbe?.reachable == true) privateProbe!,
+    ];
+    final EndpointIdentityStatus identityStatus;
+    if (reachable.isEmpty ||
         expected == null ||
-        privateProbe == null ||
-        !privateProbe.reachable ||
-        privateProbe.instanceId == expected;
+        expected.isEmpty ||
+        reachable.any(
+          (probe) => probe.instanceId == null || probe.instanceId!.isEmpty,
+        )) {
+      identityStatus = EndpointIdentityStatus.unavailable;
+    } else if (reachable.any((probe) => probe.instanceId != expected)) {
+      identityStatus = EndpointIdentityStatus.mismatch;
+    } else {
+      identityStatus = EndpointIdentityStatus.verified;
+    }
     return EndpointProfileTest(
       publicProbe: publicProbe,
       privateProbe: privateProbe,
-      instanceMatches: matches,
+      identityStatus: identityStatus,
     );
   }
 
   Future<EndpointProbe> probe(String baseUrl) async {
     final normalized = ApiClient.normalizeBaseUrl(baseUrl);
     try {
+      final request = http.Request(
+        'GET',
+        Uri.parse('$normalized/api/v1/health'),
+      )..followRedirects = false;
       final response = await _client
-          .get(Uri.parse('$normalized/api/v1/health'))
+          .send(request)
+          .then(http.Response.fromStream)
           .timeout(const Duration(seconds: 2));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return EndpointProbe(
@@ -153,7 +190,10 @@ class NetworkRouter extends ChangeNotifier {
 
   Future<void> refresh() {
     final running = _refreshFuture;
-    if (running != null) return running;
+    if (running != null) {
+      if (identical(profile, _probingProfile)) return running;
+      return running.then((_) => refresh());
+    }
     final future = _refresh();
     _refreshFuture = future;
     return future.whenComplete(() {
@@ -165,6 +205,7 @@ class NetworkRouter extends ChangeNotifier {
     if (_disposed) return;
     final current = profile;
     if (current == null) return;
+    _probingProfile = current;
     switching = true;
     if (!_disposed) notifyListeners();
     try {
@@ -184,17 +225,17 @@ class NetworkRouter extends ChangeNotifier {
       String? chosenUrl;
       EndpointRoute? chosenRoute;
       var expected = current.instanceId;
+      bool mismatch = false;
       for (final candidate in candidates) {
         final result = await probe(candidate.$2);
         if (!result.reachable) continue;
         final instanceId = result.instanceId;
+        if (expected.isEmpty && candidate.$1 == EndpointRoute.private) continue;
         if (expected.isEmpty && candidate.$1 == EndpointRoute.public) {
           expected = instanceId ?? '';
         }
-        if (expected.isNotEmpty &&
-            instanceId != null &&
-            instanceId.isNotEmpty &&
-            instanceId != expected) {
+        if (expected.isNotEmpty && instanceId != expected) {
+          mismatch = true;
           continue;
         }
         chosenUrl = candidate.$2;
@@ -202,6 +243,8 @@ class NetworkRouter extends ChangeNotifier {
         break;
       }
 
+      if (_disposed || !identical(profile, current)) return;
+      instanceConflict = mismatch && chosenUrl == null;
       if (chosenUrl != null && chosenRoute != null) {
         api.setBaseUrl(chosenUrl);
         route = chosenRoute;
@@ -211,7 +254,7 @@ class NetworkRouter extends ChangeNotifier {
           await profileStore.save(profile!);
         }
       } else {
-        lastError = '当前没有可用的服务器地址';
+        lastError = instanceConflict ? '当前服务器与登录实例不符' : '当前没有可用的服务器地址';
       }
     } finally {
       switching = false;
@@ -259,17 +302,15 @@ class NetworkRouter extends ChangeNotifier {
     try {
       var raw = await _networkInfo.getWifiName();
       if (_cleanWifiName(raw) == null && requestPermission) {
-        var granted = false;
         if (defaultTargetPlatform == TargetPlatform.android) {
-          final nearby = await Permission.nearbyWifiDevices.request();
-          granted = nearby.isGranted;
-        }
-        if (!granted) {
-          final location = await Permission.locationWhenInUse.request();
-          granted = location.isGranted;
-        }
-        if (granted) {
+          await Permission.nearbyWifiDevices.request();
           raw = await _networkInfo.getWifiName();
+        }
+        if (_cleanWifiName(raw) == null) {
+          final location = await Permission.locationWhenInUse.request();
+          if (location.isGranted) {
+            raw = await _networkInfo.getWifiName();
+          }
         }
       }
       connectedWifiName = _cleanWifiName(raw);

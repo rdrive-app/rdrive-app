@@ -16,6 +16,8 @@
 
 RDrive App 是 [rdrive](https://github.com/ThinkerWen/rdrive) 的 Flutter 移动客户端，面向 Android 与 iOS。应用通过 HTTP API 连接 rdrive 服务端，提供文件浏览、相册备份、分片传输、离线缓存与媒体预览能力。
 
+[App 设计与迭代计划](docs/app-design-roadmap.md) · [版本路线图](docs/app-design-roadmap.md#roadmap) · [验收场景](docs/app-design-roadmap.md#acceptance)
+
 ## 功能特性
 
 - **相册**：本机与云端媒体时间线、状态 / 类型筛选、日期分组、分页加载、多选上传 / 下载；支持实况照片、图片 / 视频元数据与内嵌地图。

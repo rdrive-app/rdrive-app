@@ -283,9 +283,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       ],
                                     ),
                                   ),
-                                  const RDriveBadge(
-                                    label: '已连接',
-                                    icon: PhosphorIconsRegular.shieldCheck,
+                                  RDriveBadge(
+                                    label: network.lastError == null
+                                        ? '已连接'
+                                        : '连接失败',
+                                    icon: network.lastError == null
+                                        ? PhosphorIconsRegular.shieldCheck
+                                        : PhosphorIconsRegular.warningCircle,
                                   ),
                                   if (user?.hasAvatar ?? false) ...[
                                     const SizedBox(width: 2),

@@ -75,6 +75,11 @@ class AuthStore {
     );
   }
 
+  Future<void> saveServerUrl(String url) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_serverKey, ApiClient.normalizeBaseUrl(url));
+  }
+
   Future<void> saveSession({
     required String serverUrl,
     required String token,
@@ -123,6 +128,8 @@ class AuthStore {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_deviceIdKey);
   }
+
+  Future<String?> deviceToken() => _secure.read(key: _deviceTokenKey);
 
   Future<bool> hasDeviceCredential() async {
     try {

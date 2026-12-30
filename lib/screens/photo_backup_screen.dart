@@ -562,6 +562,9 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     final colors = RDriveColors.of(context);
     final backup = _controller.backup;
     final cloudScope = _scope == _GalleryScope.cloud;
+    final localBackupCount = _hasMore
+        ? null
+        : _assets.where((asset) => _backedUp.contains(asset.id)).length;
     final showSelectionBar =
         (_selecting && _selected.isNotEmpty) || (!cloudScope && backup.running);
     final actionableCount = cloudScope
@@ -574,7 +577,9 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
             RDriveTopBar(
               title: '相册',
               subtitle: _scope == _GalleryScope.local
-                  ? '本机 $_totalAssets 项 · 已备份 ${_backedUp.length} 项'
+                  ? localBackupCount == null
+                        ? '本机 $_totalAssets 项'
+                        : '本机 $_totalAssets 项 · 已备份 $localBackupCount 项'
                   : '云端媒体 ${_cloudAssets.length} 项',
               actions: [
                 if (!cloudScope || _cloudAssets.isNotEmpty)

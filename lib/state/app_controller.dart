@@ -44,6 +44,15 @@ class AppController extends ChangeNotifier {
     transfers.onUnauthorized = handleUnauthorized;
     networkRouter = NetworkRouter(api: this.api);
     backup = BackupController(
+      ownerId: () => user?.id ?? '',
+      instanceId: () => networkRouter.profile?.instanceId ?? '',
+      deviceKey: () async {
+        final id = await this.authStore.deviceId();
+        final token = await this.authStore.deviceToken();
+        return id == null || token == null || token.isEmpty
+            ? null
+            : (id: id, token: token);
+      },
       photos: photos,
       files: files,
       transfers: transfers,
@@ -98,11 +107,18 @@ class AppController extends ChangeNotifier {
     language = snapshot.language;
     RDriveStrings.language = language;
     user = snapshot.user;
-    api.configure(baseUrl: serverUrl, token: snapshot.token);
+    api.configure(baseUrl: serverUrl, token: null);
     networkRouter.allowPermissionPrompt = startAutomation;
     await networkRouter.initialize(publicUrl: serverUrl);
     serverUrl = networkRouter.activeUrl;
     if (snapshot.token != null && snapshot.token!.isNotEmpty) {
+      if (networkRouter.instanceConflict) {
+        user = null;
+        phase = AppPhase.loggedOut;
+        notifyListeners();
+        return;
+      }
+      api.setToken(snapshot.token);
       try {
         final data = await api.me();
         if (data['kind'] == 'user' && data['user'] is Map) {

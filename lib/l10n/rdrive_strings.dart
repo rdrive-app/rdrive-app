@@ -48,6 +48,28 @@ String _plural(int count, String singular, [String? plural]) {
 
 final List<_TranslationRule> _patterns = [
   _TranslationRule(
+    RegExp(r'^本机原件不可读：(\d+) 项$'),
+    (match) => 'Unreadable local originals: ${match[1]}',
+  ),
+  _TranslationRule(RegExp(r'^本机 (\d+) 项$'), (match) => 'Local: ${match[1]}'),
+  _TranslationRule(
+    RegExp(r'^原件已核实 (\d+) · 未核实 (\d+)$'),
+    (match) => 'Verified originals: ${match[1]} · Unverified: ${match[2]}',
+  ),
+  _TranslationRule(
+    RegExp(r'^目录引用缺失：(\d+) 项$'),
+    (match) => 'Missing locations: ${match[1]}',
+  ),
+  _TranslationRule(
+    RegExp(r'^云端未找到原件：(\d+) 项$'),
+    (match) => 'Originals not found: ${match[1]}',
+  ),
+  _TranslationRule(
+    RegExp(r'^确认从本机重新备份 (.+)？如需保留原目录，请先检查云端回收站。$'),
+    (match) =>
+        'Back up ${match[1]} again? Check cloud trash first to preserve the previous location.',
+  ),
+  _TranslationRule(
     RegExp(r'^(.+) 已跳过$'),
     (match) => '${match.group(1)} skipped',
   ),

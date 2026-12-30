@@ -121,7 +121,7 @@ class LocalDatabase {
     final path = p.join(await getDatabasesPath(), databaseName);
     final opened = await openDatabase(
       path,
-      version: 6,
+      version: 7,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE cached_nodes(
@@ -188,6 +188,7 @@ class LocalDatabase {
         await _createSyncTables(db);
         await _createBackupJobTable(db);
         await _createSyncStateTables(db);
+        await _createChecks(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -226,11 +227,19 @@ class LocalDatabase {
           );
           await _createSyncStateTables(db);
         }
+        if (oldVersion < 7) await _createChecks(db);
       },
     );
     _database = opened;
     return opened;
   }
+
+  Future<void> _createChecks(Database db) => db.execute('''
+    CREATE TABLE IF NOT EXISTS original_checks(
+      scope TEXT NOT NULL, asset_id TEXT NOT NULL, node_id TEXT NOT NULL,
+      digest TEXT NOT NULL, result TEXT NOT NULL, checked_at INTEGER NOT NULL,
+      PRIMARY KEY(scope,asset_id))
+  ''');
 
   Future<void> _createSyncTables(Database db) async {
     await db.execute('''
@@ -414,6 +423,87 @@ class LocalDatabase {
   Future<void> clearCompletedTransfers() async {
     final db = await database;
     await db.delete('transfers', where: 'status = ?', whereArgs: ['completed']);
+  }
+
+  Future<List<Map<String, Object?>>> originalFingerprints(String scope) async {
+    final sql = await database;
+    return await sql.rawQuery(
+      """
+        SELECT f.asset_id,f.sha256,f.size_bytes,c.result,m.sha256 AS clip_sha,m.size_bytes AS clip_size
+        FROM media_fingerprints f JOIN photo_backup_state p ON p.asset_id=f.asset_id
+        LEFT JOIN media_fingerprints m ON m.asset_id=f.asset_id AND m.role='motion'
+        LEFT JOIN original_checks c ON c.asset_id=p.asset_id AND c.node_id=p.node_id
+          AND c.digest=f.sha256 AND c.scope=?
+        WHERE f.role='media' AND p.status IN ('backed_up','cloud_missing')
+
+      """,
+      [scope],
+    );
+  }
+
+  Future<void> saveOriginalChecks(
+    String scope,
+    List<PhotoBackupBinding> bindings,
+    Map<String, String> digests,
+    Set<String> verified,
+    Set<String> missing,
+    Set<String> unavailable,
+    bool Function() current,
+  ) async {
+    final sql = await database;
+    await sql.transaction((txn) async {
+      final batch = txn.batch();
+      for (final b in bindings) {
+        final id = b.assetId;
+        final digest = digests[id];
+        if (digest == null) continue;
+        final ok = verified.contains(id);
+        final lost = missing.contains(id);
+        const guard = """asset_id=? AND node_id=? AND status IN ('backed_up','cloud_missing')
+            AND EXISTS(SELECT 1 FROM media_fingerprints WHERE asset_id=? AND role='media' AND sha256=?)""";
+        final args = [id, b.nodeId, id, digest];
+        batch.rawInsert(
+          """INSERT OR REPLACE INTO original_checks
+            SELECT ?,asset_id,node_id,?,?,? FROM photo_backup_state WHERE $guard""",
+          [
+            scope,
+            digest,
+            ok
+                ? 'verified'
+                : lost
+                ? 'missing'
+                : unavailable.contains(id)
+                ? 'local_unavailable'
+                : 'unknown',
+            DateTime.now().millisecondsSinceEpoch,
+            ...args,
+          ],
+        );
+        if (ok || lost) {
+          batch.update(
+            'photo_backup_state',
+            {
+              'status': ok ? 'backed_up' : 'cloud_missing',
+              'last_verified_at': DateTime.now().millisecondsSinceEpoch,
+              'error': ok ? null : '云端未找到原件',
+            },
+            where: guard,
+            whereArgs: args,
+          );
+          if (lost || b.status == 'cloud_missing') {
+            batch.delete(
+              'backup_jobs',
+              where:
+                  'asset_id=? AND EXISTS(SELECT 1 FROM photo_backup_state WHERE $guard)',
+              whereArgs: [id, ...args],
+            );
+          }
+        }
+      }
+      if (!current()) throw StateError('session');
+      await batch.commit(noResult: true);
+      if (!current()) throw StateError('session');
+    });
   }
 
   Future<Set<String>> photoBackedUpIds() async {
@@ -827,6 +917,7 @@ class LocalDatabase {
   Future<void> clearMediaFingerprints() async {
     final db = await database;
     await db.delete('media_fingerprints');
+    await db.delete('original_checks');
   }
 
   Future<void> enqueueBackupJob({

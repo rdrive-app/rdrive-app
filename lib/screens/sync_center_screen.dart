@@ -3,6 +3,11 @@ import 'dart:async';
 import 'package:rdrive_app/widgets/rdrive_material.dart';
 
 import '../state/app_controller.dart';
+import '../services/original_check.dart';
+import '../widgets/rdrive_sheets.dart';
+
+import 'package:photo_manager/photo_manager.dart';
+
 import '../state/backup_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
@@ -22,6 +27,7 @@ class _SyncCenterScreenState extends State<SyncCenterScreen> {
   List<BackupFailureGroup> _groups = const [];
   bool _loadingGroups = true;
   bool _settingPaused = false;
+  int _visibleChecks = 10;
   Timer? _groupReloadTimer;
 
   AppController get _controller => widget.controller;
@@ -86,12 +92,38 @@ class _SyncCenterScreenState extends State<SyncCenterScreen> {
     );
   }
 
+  Future<void> _repair(String id) async {
+    final asset = await AssetEntity.fromId(id);
+    if (!mounted) return;
+    final name = asset?.title ?? id;
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '补传原件',
+      message: '确认从本机重新备份 $name？如需保留原目录，请先检查云端回收站。',
+      confirmLabel: '补传',
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await _controller.backup.repairOriginal(id);
+      if (!mounted) return;
+      if (_controller.backup.lastReconcileAt == null ||
+          _controller.backup.needsRepair(id)) {
+        showRDriveToast(context, '补传尚未核实，请重新对账', error: true);
+      }
+    } catch (_) {
+      if (mounted) showRDriveToast(context, '无法补传，请检查本机原件和权限', error: true);
+    }
+  }
+
   Future<void> _reconcile() async {
-    await _controller.backup.reconcileNow();
+    await _controller.backup.reconcileNow(restoreFingerprints: true);
     if (!mounted) return;
     showRDriveToast(
       context,
-      _controller.backup.lastReconcileAt == null ? '对账未完成，请检查网络' : '已完成远端对账',
+      _controller.backup.checkError ??
+          (_controller.backup.lastReconcileAt == null
+              ? '对账未完成，请检查网络'
+              : '已完成远端对账'),
       error: _controller.backup.lastReconcileAt == null,
     );
   }
@@ -191,12 +223,84 @@ class _SyncCenterScreenState extends State<SyncCenterScreen> {
                                     compact: true,
                                     variant: RDriveButtonVariant.secondary,
                                     loading: backup.reconciling,
-                                    onPressed: backup.reconciling
+                                    onPressed:
+                                        backup.reconciling || backup.running
                                         ? null
                                         : _reconcile,
                                   ),
                                 ],
                               ),
+                              if (!backup.reconciling) ...[
+                                const SizedBox(height: 8),
+                                if (backup.checkError != null)
+                                  Text(backup.checkError!)
+                                else if (backup.lastReconcileAt != null) ...[
+                                  Text(switch (backup.checkMode) {
+                                    CheckMode.unpaired =>
+                                      '仅核对目录 · 请在网络与服务器中创建后台同步凭据',
+                                    CheckMode.revoked => '仅核对目录 · 请重新绑定设备凭据',
+                                    CheckMode.unpinned => '仅核对目录 · 尚未确认服务器身份',
+                                    CheckMode.legacy => '仅核对目录 · 无可用的原件核验能力或指纹',
+                                    _ =>
+                                      '原件已核实 ${backup.verifiedCount} · 未核实 ${backup.uncheckedCount}',
+                                  }),
+                                  if (backup.missingLocations.isNotEmpty)
+                                    Text(
+                                      '目录引用缺失：${backup.missingLocations.length} 项',
+                                    ),
+                                  if (backup.unavailableCount > 0)
+                                    Text(
+                                      '本机原件不可读：${backup.unavailableCount} 项',
+                                    ),
+                                  if (backup.incompleteLivePhotos.isNotEmpty)
+                                    const Text('实况照片缺少动态部分或配对错误'),
+                                  if (backup.missingOriginals.isNotEmpty)
+                                    Text(
+                                      '云端未找到原件：${backup.missingOriginals.length} 项',
+                                    ),
+                                  for (final id in {
+                                    ...backup.missingOriginals,
+                                    ...backup.incompleteLivePhotos,
+                                    ...backup.missingLocations,
+                                  }.take(_visibleChecks))
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: FutureBuilder<AssetEntity?>(
+                                            future: AssetEntity.fromId(id),
+                                            builder: (context, snapshot) => Text(
+                                              '${snapshot.data?.title ?? id} · ${backup.missingOriginals.contains(id)
+                                                  ? "未找到原件"
+                                                  : backup.incompleteLivePhotos.contains(id)
+                                                  ? "实况照片待修复"
+                                                  : "目录引用缺失"}',
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ),
+                                        if (backup.needsRepair(id))
+                                          RDriveButton(
+                                            label: '补传',
+                                            compact: true,
+                                            onPressed: backup.running
+                                                ? null
+                                                : () => _repair(id),
+                                          ),
+                                      ],
+                                    ),
+                                  if (backup.missingOriginals.length +
+                                          backup.incompleteLivePhotos.length +
+                                          backup.missingLocations.length >
+                                      _visibleChecks)
+                                    RDriveButton(
+                                      label: '显示更多',
+                                      compact: true,
+                                      variant: RDriveButtonVariant.secondary,
+                                      onPressed: () =>
+                                          setState(() => _visibleChecks += 10),
+                                    ),
+                                ],
+                              ],
                             ],
                           ),
                         ),
