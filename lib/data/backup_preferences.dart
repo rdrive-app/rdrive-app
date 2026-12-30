@@ -163,4 +163,15 @@ class BackupHealthStore {
       // Health summary remains available in memory.
     }
   }
+
+  Future<void> clear() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_lastScanKey);
+      await prefs.remove(_lastSuccessKey);
+      await prefs.remove(_lastCountKey);
+    } catch (_) {
+      // Health cleanup is best effort.
+    }
+  }
 }

@@ -169,6 +169,10 @@ class _CandidateCollection {
   final String? message;
 }
 
+class _AccountScopeChanged implements Exception {
+  const _AccountScopeChanged();
+}
+
 class BackupController extends ChangeNotifier {
   BackupController({
     this.ownerId,
@@ -213,6 +217,7 @@ class BackupController extends ChangeNotifier {
   int _done = 0;
   int _total = 0;
   int _revision = 0;
+  int _accountEpoch = 0;
   String? _gateMessage;
   String? _lastMessage;
   DateTime? lastReconcileAt;
@@ -234,6 +239,12 @@ class BackupController extends ChangeNotifier {
   String? get gateMessage => _gateMessage;
   String? get lastMessage => _lastMessage;
   double get progress => _total == 0 ? 0 : (_done / _total).clamp(0, 1);
+  static const _scopeChangedResult = BackupRunResult(
+    succeeded: 0,
+    failed: 0,
+    skipped: 0,
+    message: '账号已切换，已忽略旧任务',
+  );
 
   Future<void> load({bool syncBackground = true}) async {
     preferences = await preferencesStore.load();
@@ -256,6 +267,40 @@ class BackupController extends ChangeNotifier {
       unawaited(_background.sync(preferences));
     }
     notifyListeners();
+  }
+
+  Future<void> clearAccountState() async {
+    _accountEpoch++;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _mediaChangeTimer?.cancel();
+    _mediaChangeTimer = null;
+    _running = false;
+    _reconciling = false;
+    _backupPendingActive = false;
+    selectedAlbumIds = {};
+    jobSummary = const BackupJobSummary();
+    checkMode = null;
+    verifiedCount = 0;
+    uncheckedCount = 0;
+    unavailableCount = 0;
+    missingOriginals = {};
+    incompleteLivePhotos = {};
+    missingLocations = {};
+    lastReconcileAt = null;
+    lastScanAt = null;
+    lastSuccessAt = null;
+    lastSuccessCount = 0;
+    _lastMessage = null;
+    _gateMessage = null;
+    preferences = preferences.copyWith(
+      autoBackupEnabled: false,
+      backupPaused: false,
+      syncScope: BackupSyncScope.allMedia,
+    );
+    await preferencesStore.save(preferences);
+    await _healthStore.clear();
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> stopBackgroundScheduling() {
@@ -444,6 +489,7 @@ class BackupController extends ChangeNotifier {
   }
 
   Future<void> maybeAutoBackup() async {
+    final epoch = _accountEpoch;
     final lifecycleState = WidgetsBinding.instance.lifecycleState;
     if (_disposed ||
         (lifecycleState != null &&
@@ -454,6 +500,11 @@ class BackupController extends ChangeNotifier {
       return;
     }
     final gate = await checkGate();
+    if (epoch != _accountEpoch ||
+        !preferences.autoBackupEnabled ||
+        preferences.backupPaused) {
+      return;
+    }
     _gateMessage = gate.message;
     notifyListeners();
     if (!gate.isReady) return;
@@ -465,6 +516,7 @@ class BackupController extends ChangeNotifier {
     bool foreground = true,
     bool checkPermission = true,
   }) async {
+    final epoch = _accountEpoch;
     if (_backupPendingActive) {
       return const BackupRunResult(
         succeeded: 0,
@@ -477,29 +529,33 @@ class BackupController extends ChangeNotifier {
     if (!foreground) {
       try {
         return await _backupPending(
+          epoch: epoch,
           automatic: automatic,
           checkPermission: checkPermission,
         );
       } finally {
-        _backupPendingActive = false;
+        if (epoch == _accountEpoch) _backupPendingActive = false;
       }
     }
     try {
       await _background.setForegroundBackupActive(true);
       return await _backupPending(
+        epoch: epoch,
         automatic: automatic,
         checkPermission: checkPermission,
       );
     } finally {
-      _backupPendingActive = false;
+      if (epoch == _accountEpoch) _backupPendingActive = false;
       await _background.setForegroundBackupActive(false);
     }
   }
 
   Future<BackupRunResult> _backupPending({
+    required int epoch,
     bool automatic = false,
     bool checkPermission = true,
   }) async {
+    if (epoch != _accountEpoch) return _scopeChangedResult;
     if (automatic && preferences.backupPaused) {
       return const BackupRunResult(
         succeeded: 0,
@@ -518,6 +574,7 @@ class BackupController extends ChangeNotifier {
     }
     if (checkPermission) {
       final permission = await photos.currentPermission();
+      if (epoch != _accountEpoch) return _scopeChangedResult;
       if (!permission.hasAccess) {
         const message = '请先允许访问相册';
         _lastMessage = message;
@@ -532,6 +589,7 @@ class BackupController extends ChangeNotifier {
     }
 
     final collection = await _collectPending();
+    if (epoch != _accountEpoch) return _scopeChangedResult;
     lastScanAt = DateTime.now();
     await _healthStore.save(
       lastScanAt: lastScanAt,
@@ -550,6 +608,7 @@ class BackupController extends ChangeNotifier {
     }
 
     for (final candidate in collection.candidates) {
+      if (epoch != _accountEpoch) return _scopeChangedResult;
       await db.enqueueBackupJob(
         assetId: candidate.asset.id,
         albumId: candidate.album?.id,
@@ -563,6 +622,7 @@ class BackupController extends ChangeNotifier {
         reset: !automatic,
       );
     }
+    if (epoch != _accountEpoch) return _scopeChangedResult;
 
     final due = await db.dueBackupJobs(
       now: DateTime.now().millisecondsSinceEpoch,
@@ -570,6 +630,7 @@ class BackupController extends ChangeNotifier {
     final runnable = <_BackupCandidate>[];
     final held = await db.photoCloudMissingIds();
     for (final job in due) {
+      if (epoch != _accountEpoch) return _scopeChangedResult;
       if (held.contains(job.assetId)) continue;
       if (preferences.syncScope == BackupSyncScope.selectedAlbums &&
           (job.albumId == null || !selectedAlbumIds.contains(job.albumId))) {
@@ -613,6 +674,7 @@ class BackupController extends ChangeNotifier {
       );
     }
     final resolved = await _withAlbumOwners(runnable);
+    if (epoch != _accountEpoch) return _scopeChangedResult;
     if (resolved.isEmpty) {
       await _refreshJobSummary();
       final message = jobSummary.failed > 0
@@ -628,7 +690,7 @@ class BackupController extends ChangeNotifier {
         message: message,
       );
     }
-    return _runCandidates(resolved, automatic: automatic);
+    return _runCandidates(resolved, automatic: automatic, epoch: epoch);
   }
 
   Future<void> pauseAutomatic() {
@@ -713,9 +775,11 @@ class BackupController extends ChangeNotifier {
     final endpoint = api.baseUrl;
     final owner = ownerId?.call() ?? '';
     final instance = instanceId?.call() ?? '';
+    final epoch = _accountEpoch;
     if (_running || _reconciling || token == null || _disposed) return;
     bool current() =>
         !_disposed &&
+        epoch == _accountEpoch &&
         api.token == token &&
         api.baseUrl == endpoint &&
         (ownerId?.call() ?? '') == owner &&
@@ -852,8 +916,8 @@ class BackupController extends ChangeNotifier {
       if (!current()) return;
       checkError = '对账未完成，请检查服务器与本机记录';
     } finally {
-      _reconciling = false;
-      if (!_disposed) {
+      if (epoch == _accountEpoch) _reconciling = false;
+      if (!_disposed && epoch == _accountEpoch) {
         await _refreshJobSummary();
         if (!_disposed) notifyListeners();
       }
@@ -926,6 +990,14 @@ class BackupController extends ChangeNotifier {
     bool automatic = false,
     String? confirmedRepair,
   }) async {
+    final epoch = _accountEpoch;
+    final token = transfers.api.token;
+    final owner = ownerId?.call() ?? '';
+    bool current() =>
+        !_disposed &&
+        epoch == _accountEpoch &&
+        transfers.api.token == token &&
+        (ownerId?.call() ?? '') == owner;
     if (_running) {
       return const BackupRunResult(
         succeeded: 0,
@@ -935,6 +1007,7 @@ class BackupController extends ChangeNotifier {
       );
     }
     final backedUp = await photos.backedUpIds();
+    if (!current()) return _scopeChangedResult;
     final seen = <String>{};
     final assets = <AssetEntity>[];
     for (final asset in source) {
@@ -961,7 +1034,9 @@ class BackupController extends ChangeNotifier {
         .map((asset) => _BackupCandidate(asset))
         .toList(growable: false);
     candidates = await _withAlbumOwners(candidates);
+    if (!current()) return _scopeChangedResult;
     for (final candidate in candidates) {
+      if (!current()) return _scopeChangedResult;
       await db.enqueueBackupJob(
         assetId: candidate.asset.id,
         albumId: candidate.album?.id,
@@ -975,7 +1050,8 @@ class BackupController extends ChangeNotifier {
         reset: true,
       );
     }
-    return _runCandidates(candidates, automatic: automatic);
+    if (!current()) return _scopeChangedResult;
+    return _runCandidates(candidates, automatic: automatic, epoch: epoch);
   }
 
   Future<List<_BackupCandidate>> _withAlbumOwners(
@@ -1132,7 +1208,20 @@ class BackupController extends ChangeNotifier {
   Future<BackupRunResult> _runCandidates(
     List<_BackupCandidate> candidates, {
     required bool automatic,
+    required int epoch,
   }) async {
+    final token = transfers.api.token;
+    final owner = ownerId?.call() ?? '';
+    bool current() =>
+        !_disposed &&
+        epoch == _accountEpoch &&
+        transfers.api.token == token &&
+        (ownerId?.call() ?? '') == owner;
+    void checkCurrent() {
+      if (!current()) throw const _AccountScopeChanged();
+    }
+
+    if (!current()) return _scopeChangedResult;
     if (candidates.isEmpty) {
       const message = '没有待备份的内容';
       _lastMessage = message;
@@ -1153,35 +1242,46 @@ class BackupController extends ChangeNotifier {
 
     var succeeded = 0;
     var failed = 0;
+    var aborted = false;
     final targetCache = <String, String>{};
     try {
       for (final candidate in candidates) {
         final asset = candidate.asset;
         try {
+          checkCurrent();
           await db.enqueueBackupJob(
             assetId: asset.id,
             albumId: candidate.album?.id,
             albumName: candidate.album?.name,
           );
+          checkCurrent();
           await db.markBackupJobRunning(asset.id);
+          checkCurrent();
           await db.markPhotoBackupQueued(asset.id);
+          checkCurrent();
           final targetId = await _resolveTargetFolder(
             candidate.album,
             targetCache,
+            current: current,
           );
+          checkCurrent();
           final origin = await photos.originFiles(asset);
+          checkCurrent();
           if (origin == null) {
             throw StateError('无法读取原文件');
           }
           final imageName = p.basename(origin.image.path);
           final imageSize = await origin.image.length();
+          checkCurrent();
           final imageMime =
               mimeForName(imageName) ?? 'application/octet-stream';
           final imageSha = await _fileFingerprint(
             asset.id,
             'media',
             origin.image,
+            current: current,
           );
+          checkCurrent();
           final imageTask = await transfers.enqueueUpload(
             file: origin.image,
             name: imageName,
@@ -1192,6 +1292,7 @@ class BackupController extends ChangeNotifier {
             origin: TransferOrigin.backup,
             contentSha256: imageSha,
           );
+          checkCurrent();
           String? motionTaskId;
           String? motionName;
           int? motionSize;
@@ -1201,8 +1302,15 @@ class BackupController extends ChangeNotifier {
           if (motionFile != null) {
             motionName = pairedMotionUploadName(imageName, motionFile.path);
             motionSize = await motionFile.length();
+            checkCurrent();
             motionMime = mimeForName(motionName) ?? 'video/quicktime';
-            motionSha = await _fileFingerprint(asset.id, 'motion', motionFile);
+            motionSha = await _fileFingerprint(
+              asset.id,
+              'motion',
+              motionFile,
+              current: current,
+            );
+            checkCurrent();
             try {
               final motionTask = await transfers.enqueueUpload(
                 file: motionFile,
@@ -1214,6 +1322,7 @@ class BackupController extends ChangeNotifier {
                 origin: TransferOrigin.backup,
                 contentSha256: motionSha,
               );
+              checkCurrent();
               motionTaskId = motionTask.id;
             } catch (_) {
               await transfers.cancelTask(imageTask.id);
@@ -1222,9 +1331,11 @@ class BackupController extends ChangeNotifier {
           }
 
           final imageDone = await transfers.waitForTask(imageTask.id);
+          checkCurrent();
           final motionDone = motionTaskId == null
               ? null
               : await transfers.waitForTask(motionTaskId);
+          checkCurrent();
           final imageOk =
               imageDone?.status == TransferStatus.completed &&
               imageDone?.nodeId != null;
@@ -1240,6 +1351,7 @@ class BackupController extends ChangeNotifier {
                 imageNodeId: imageNodeId,
                 motionNodeId: motionNodeId,
               );
+              checkCurrent();
             }
             final primaryAlbumId = candidate.album?.id ?? '__unfiled__';
             await db.rememberBackupReference(
@@ -1249,6 +1361,7 @@ class BackupController extends ChangeNotifier {
               nodeId: imageNodeId,
               ready: true,
             );
+            checkCurrent();
             if (motionNodeId != null) {
               await db.rememberBackupReference(
                 assetId: asset.id,
@@ -1257,6 +1370,7 @@ class BackupController extends ChangeNotifier {
                 nodeId: motionNodeId,
                 ready: true,
               );
+              checkCurrent();
             }
             final referenceFailures = await _ensureAlbumReferences(
               candidate: candidate,
@@ -1272,17 +1386,26 @@ class BackupController extends ChangeNotifier {
               motionSha: motionSha,
               motionNodeId: motionNodeId,
               targetCache: targetCache,
+              current: current,
             );
+            checkCurrent();
             await db.markPhotoBackedUp(
               asset.id,
               imageNodeId,
               clearJob: referenceFailures == 0,
             );
+            checkCurrent();
             if (referenceFailures > 0) {
-              await _markJobFailed(asset.id, '$referenceFailures 个相册引用尚未完成');
+              await _markJobFailed(
+                asset.id,
+                '$referenceFailures 个相册引用尚未完成',
+                current: current,
+              );
+              checkCurrent();
             }
             succeeded++;
           } else {
+            checkCurrent();
             final partial = imageOk && !motionOk;
             final reason =
                 imageDone?.error ??
@@ -1293,49 +1416,81 @@ class BackupController extends ChangeNotifier {
               error: reason,
               partial: partial,
             );
-            await _markJobFailed(asset.id, reason);
+            checkCurrent();
+            await _markJobFailed(asset.id, reason, current: current);
+            checkCurrent();
             failed++;
           }
+        } on _AccountScopeChanged {
+          aborted = true;
+          break;
         } catch (error) {
+          if (!current()) {
+            aborted = true;
+            break;
+          }
           if (error is ApiException && error.isUnauthorized) {
             onUnauthorized?.call();
           }
+          if (!current()) {
+            aborted = true;
+            break;
+          }
           await db.markPhotoBackupFailed(asset.id, error: error.toString());
-          await _markJobFailed(
-            asset.id,
-            error.toString(),
-            permanent: _isPermanentError(error),
-          );
+          if (!current()) {
+            aborted = true;
+            break;
+          }
+          try {
+            await _markJobFailed(
+              asset.id,
+              error.toString(),
+              permanent: _isPermanentError(error),
+              current: current,
+            );
+          } on _AccountScopeChanged {
+            aborted = true;
+            break;
+          }
+          if (!current()) {
+            aborted = true;
+            break;
+          }
           failed++;
         } finally {
-          _done++;
-          notifyListeners();
+          if (current()) {
+            _done++;
+            notifyListeners();
+          }
         }
       }
     } finally {
-      _running = false;
-      _revision++;
-      if (succeeded > 0) {
-        lastSuccessAt = DateTime.now();
-        lastSuccessCount = succeeded;
-        await _healthStore.save(
-          lastScanAt: lastScanAt,
-          lastSuccessAt: lastSuccessAt,
-          lastSuccessCount: lastSuccessCount,
-        );
+      if (current()) {
+        _running = false;
+        _revision++;
+        if (succeeded > 0) {
+          lastSuccessAt = DateTime.now();
+          lastSuccessCount = succeeded;
+          await _healthStore.save(
+            lastScanAt: lastScanAt,
+            lastSuccessAt: lastSuccessAt,
+            lastSuccessCount: lastSuccessCount,
+          );
+        }
+        if (failed == 0 && succeeded > 0) {
+          _lastMessage = '已备份 $succeeded 项';
+        } else if (failed > 0 && succeeded > 0) {
+          _lastMessage = '备份结束：成功 $succeeded 项，失败 $failed 项';
+        } else if (failed > 0) {
+          _lastMessage = '备份失败：$failed 项未完成';
+        }
+        await _refreshJobSummary();
+        unawaited(_scheduleRetry());
+        notifyListeners();
       }
-      if (failed == 0 && succeeded > 0) {
-        _lastMessage = '已备份 $succeeded 项';
-      } else if (failed > 0 && succeeded > 0) {
-        _lastMessage = '备份结束：成功 $succeeded 项，失败 $failed 项';
-      } else if (failed > 0) {
-        _lastMessage = '备份失败：$failed 项未完成';
-      }
-      await _refreshJobSummary();
-      unawaited(_scheduleRetry());
-      notifyListeners();
     }
 
+    if (aborted || !current()) return _scopeChangedResult;
     return BackupRunResult(
       succeeded: succeeded,
       failed: failed,
@@ -1347,8 +1502,10 @@ class BackupController extends ChangeNotifier {
   Future<String> _fileFingerprint(
     String assetId,
     String role,
-    File file,
-  ) async {
+    File file, {
+    bool Function()? current,
+  }) async {
+    if (current != null && !current()) throw const _AccountScopeChanged();
     final stat = await file.stat();
     final size = stat.size;
     final modified = stat.modified.millisecondsSinceEpoch;
@@ -1359,6 +1516,7 @@ class BackupController extends ChangeNotifier {
       return cached.sha256;
     }
     final digest = await sha256File(file);
+    if (current != null && !current()) throw const _AccountScopeChanged();
     await db.rememberMediaFingerprint(
       MediaFingerprintRecord(
         assetId: assetId,
@@ -1385,6 +1543,7 @@ class BackupController extends ChangeNotifier {
     required String? motionSha,
     required String? motionNodeId,
     required Map<String, String> targetCache,
+    required bool Function() current,
   }) async {
     if (preferences.destinationMode !=
             BackupDestinationMode.mirrorAlbumFolders ||
@@ -1393,8 +1552,14 @@ class BackupController extends ChangeNotifier {
     }
     var failures = 0;
     for (final album in candidate.albums.skip(1)) {
+      if (!current()) throw const _AccountScopeChanged();
       try {
-        final targetId = await _resolveTargetFolder(album, targetCache);
+        final targetId = await _resolveTargetFolder(
+          album,
+          targetCache,
+          current: current,
+        );
+        if (!current()) throw const _AccountScopeChanged();
         final imageReference = await _ensureReference(
           assetId: candidate.asset.id,
           albumId: album.id,
@@ -1405,6 +1570,7 @@ class BackupController extends ChangeNotifier {
           mimeType: imageMime,
           checksum: imageSha,
           parentId: targetId,
+          current: current,
         );
         if (imageReference == null) {
           failures++;
@@ -1425,6 +1591,7 @@ class BackupController extends ChangeNotifier {
             mimeType: motionMime,
             checksum: motionSha,
             parentId: targetId,
+            current: current,
           );
           if (motionReference == null) {
             failures++;
@@ -1434,7 +1601,10 @@ class BackupController extends ChangeNotifier {
             imageNodeId: imageReference,
             motionNodeId: motionReference,
           );
+          if (!current()) throw const _AccountScopeChanged();
         }
+      } on _AccountScopeChanged {
+        rethrow;
       } catch (error) {
         failures++;
       }
@@ -1452,12 +1622,15 @@ class BackupController extends ChangeNotifier {
     required String mimeType,
     required String checksum,
     required String parentId,
+    required bool Function() current,
   }) async {
+    if (!current()) throw const _AccountScopeChanged();
     final existing = await db.backupReferenceNode(
       assetId: assetId,
       albumId: albumId,
       role: role,
     );
+    if (!current()) throw const _AccountScopeChanged();
     if (existing != null) return existing;
     final task = await transfers.enqueueUpload(
       file: file,
@@ -1469,7 +1642,9 @@ class BackupController extends ChangeNotifier {
       origin: TransferOrigin.backup,
       contentSha256: checksum,
     );
+    if (!current()) throw const _AccountScopeChanged();
     final done = await transfers.waitForTask(task.id);
+    if (!current()) throw const _AccountScopeChanged();
     if (done?.status == TransferStatus.completed && done?.nodeId != null) {
       await db.rememberBackupReference(
         assetId: assetId,
@@ -1494,13 +1669,17 @@ class BackupController extends ChangeNotifier {
     String assetId,
     String error, {
     bool permanent = false,
+    bool Function()? current,
   }) async {
+    if (current != null && !current()) throw const _AccountScopeChanged();
     final previous = await db.backupJobAttempt(assetId);
+    if (current != null && !current()) throw const _AccountScopeChanged();
     final attempt = previous + 1;
     final willRetry = !permanent && attempt < 5;
     final nextRetryAt = willRetry
         ? DateTime.now().add(backupRetryDelay(attempt)).millisecondsSinceEpoch
         : null;
+    if (current != null && !current()) throw const _AccountScopeChanged();
     await db.markBackupJobFailed(
       assetId,
       attempt: attempt,
@@ -1524,8 +1703,10 @@ class BackupController extends ChangeNotifier {
 
   Future<String> _resolveTargetFolder(
     _AlbumRef? album,
-    Map<String, String> cache,
-  ) async {
+    Map<String, String> cache, {
+    bool Function()? current,
+  }) async {
+    if (current != null && !current()) throw const _AccountScopeChanged();
     if (preferences.destinationMode == BackupDestinationMode.dedicatedSpace) {
       final folder = _safeFolderName(preferences.dedicatedFolderName, '相册同步');
       final device = _safeFolderName(preferences.deviceFolderName, '我的手机');
@@ -1533,10 +1714,12 @@ class BackupController extends ChangeNotifier {
       final cached = cache[key];
       if (cached != null) return cached;
       final root = await files.ensureFolder(parentId: null, name: folder);
+      if (current != null && !current()) throw const _AccountScopeChanged();
       final deviceNode = await files.ensureFolder(
         parentId: root.id,
         name: device,
       );
+      if (current != null && !current()) throw const _AccountScopeChanged();
       cache[key] = deviceNode.id;
       await db.rememberRemoteTarget(
         'dedicated',
@@ -1552,6 +1735,7 @@ class BackupController extends ChangeNotifier {
     final cached = cache[key];
     if (cached != null) return cached;
     final stored = await db.remoteTarget(key);
+    if (current != null && !current()) throw const _AccountScopeChanged();
     if (stored != null) {
       cache[key] = stored.parentId;
       return stored.parentId;
@@ -1560,6 +1744,7 @@ class BackupController extends ChangeNotifier {
       parentId: null,
       name: _safeFolderName(ref.name, '未分类'),
     );
+    if (current != null && !current()) throw const _AccountScopeChanged();
     cache[key] = node.id;
     await db.rememberRemoteTarget(
       key,

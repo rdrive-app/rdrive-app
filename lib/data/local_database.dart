@@ -920,6 +920,27 @@ class LocalDatabase {
     await db.delete('original_checks');
   }
 
+  Future<void> clearAccountData() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      for (final table in const [
+        'cached_nodes',
+        'offline_files',
+        'transfers',
+        'photo_backup_state',
+        'source_albums',
+        'remote_targets',
+        'backup_job_targets',
+        'backup_jobs',
+        'backup_references',
+        'media_fingerprints',
+        'original_checks',
+      ]) {
+        await txn.delete(table);
+      }
+    });
+  }
+
   Future<void> enqueueBackupJob({
     required String assetId,
     String? albumId,

@@ -88,6 +88,7 @@ class AppController extends ChangeNotifier {
   FilesViewMode filesViewMode = FilesViewMode.list;
   bool _booted = false;
   bool _usingDeviceCredential = false;
+  Future<void> _accountCleanup = Future<void>.value();
 
   Future<void> bootstrap({bool startAutomation = true}) async {
     if (_booted) return;
@@ -125,11 +126,13 @@ class AppController extends ChangeNotifier {
           user = RDriveUser.fromJson(
             Map<String, dynamic>.from(data['user'] as Map),
           );
+          await _adoptAccount(userId: user!.id, adoptUnknown: true);
           await _enterReady(startAutomation: startAutomation);
           return;
         }
         if (data['kind'] == 'device' && snapshot.user != null) {
           user = snapshot.user;
+          await _adoptAccount(userId: user!.id, adoptUnknown: true);
           await _enterReady(startAutomation: startAutomation);
           return;
         }
@@ -183,11 +186,13 @@ class AppController extends ChangeNotifier {
       publicUrl: normalized,
       instanceId: instanceId,
     );
+    await _adoptAccount(instanceId: instanceId, userId: parsed.id);
     await authStore.saveSession(
       serverUrl: normalized,
       token: token,
       user: parsed,
     );
+    await backup.load();
     await _enterReady();
   }
 
@@ -203,7 +208,6 @@ class AppController extends ChangeNotifier {
     api.setToken(null);
     api.setVaultToken(null);
     await authStore.clearSession();
-    await authStore.clearDeviceCredential();
     user = null;
     avatarBytes = null;
     _avatarVersion = null;
@@ -331,6 +335,55 @@ class AppController extends ChangeNotifier {
     }
     unawaited(backup.stopBackgroundScheduling());
     notifyListeners();
+  }
+
+  static bool shouldResetAccountData({
+    required String? previousKey,
+    required String nextKey,
+    required bool adoptUnknown,
+  }) {
+    if (previousKey == nextKey) return false;
+    return previousKey != null || !adoptUnknown;
+  }
+
+  Future<void> _adoptAccount({
+    String? instanceId,
+    required String userId,
+    bool adoptUnknown = false,
+  }) async {
+    final scope = (instanceId != null && instanceId.isNotEmpty)
+        ? instanceId
+        : (networkRouter.profile?.instanceId ?? serverUrl);
+    final nextKey = '$scope|$userId';
+    final previousKey = await authStore.accountKey();
+    if (shouldResetAccountData(
+      previousKey: previousKey,
+      nextKey: nextKey,
+      adoptUnknown: adoptUnknown,
+    )) {
+      await _clearAccountData();
+      await authStore.clearDeviceCredential();
+    }
+    if (previousKey != nextKey) {
+      await authStore.saveAccountKey(nextKey);
+    }
+  }
+
+  Future<void> _clearAccountData() {
+    final previous = _accountCleanup;
+    final next = () async {
+      try {
+        await previous;
+      } catch (_) {}
+      await backup.stopBackgroundScheduling();
+      await backup.clearAccountState();
+      await transfers.clearAccountState();
+      await offline.clearAll();
+      await mediaCache.clear();
+      await db.clearAccountData();
+    }();
+    _accountCleanup = next;
+    return next;
   }
 
   Future<void> enableDeviceCredential({

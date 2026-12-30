@@ -136,6 +136,27 @@ class TransferController extends ChangeNotifier {
     _notify(force: true);
   }
 
+  Future<void> clearAccountState() async {
+    detach();
+    _generation++;
+    _running.clear();
+    _signals.clear();
+    _policies.clear();
+    _checksums.clear();
+    final waiters = Map<String, List<Completer<TransferTask>>>.of(_waiters);
+    _waiters.clear();
+    for (final entry in waiters.entries) {
+      final task = _find(entry.key);
+      if (task == null) continue;
+      for (final waiter in entry.value) {
+        if (!waiter.isCompleted) waiter.complete(task);
+      }
+    }
+    _tasks.clear();
+    _dataVersion++;
+    _notify(force: true);
+  }
+
   Future<TransferTask> enqueueUpload({
     required File file,
     required String name,
@@ -358,7 +379,7 @@ class TransferController extends ChangeNotifier {
         } on ApiException catch (error) {
           if (error.isUnauthorized) {
             onUnauthorized?.call();
-            await _fail(task, '登录已失效，请重新登录');
+            await _fail(task, '登录已失效，请重新登录', generation: generation);
             return;
           }
           final transient = error.isNetwork || error.statusCode >= 500;
@@ -372,20 +393,22 @@ class TransferController extends ChangeNotifier {
             _checkStop(task.id, generation);
             continue;
           }
-          await _fail(task, error.message);
+          await _fail(task, error.message, generation: generation);
           return;
         }
       }
     } on _TransferStop catch (stop) {
       if (stop.reason == 'cancel') {
         await _cleanupAndRemove(task);
+      } else if (stop.reason == 'detach') {
+        return;
       } else {
         _signals.remove(task.id);
         if (_tasks.contains(task)) {
           task.status = TransferStatus.paused;
           task.error = null;
           task.updatedAt = _now();
-          await _persist(task);
+          await _persist(task, generation: generation);
           _settleWaiters(task);
         }
       }
@@ -393,18 +416,20 @@ class TransferController extends ChangeNotifier {
       final signal = _signalFor(task.id, generation) ?? 'pause';
       if (signal == 'cancel') {
         await _cleanupAndRemove(task);
+      } else if (signal == 'detach') {
+        return;
       } else {
         _signals.remove(task.id);
         if (_tasks.contains(task)) {
           task.status = TransferStatus.paused;
           task.error = null;
           task.updatedAt = _now();
-          await _persist(task);
+          await _persist(task, generation: generation);
           _settleWaiters(task);
         }
       }
     } catch (error) {
-      await _fail(task, '传输失败：$error');
+      await _fail(task, '传输失败：$error', generation: generation);
     } finally {
       _running.remove(task.id);
       _signals.remove(task.id);
@@ -435,7 +460,7 @@ class TransferController extends ChangeNotifier {
       try {
         final result = await api.completeUpload(task.sessionId!, pendingPolicy);
         _policies.remove(task.id);
-        await _completeUpload(task, result);
+        await _completeUpload(task, result, generation);
         return;
       } on ApiException catch (error) {
         if (error.isNotFound || error.isGone) {
@@ -462,7 +487,7 @@ class TransferController extends ChangeNotifier {
         );
         _policies.remove(task.id);
         task.contentDuplicate = false;
-        await _completeUpload(task, result);
+        await _completeUpload(task, result, generation);
         return;
       } on ApiException catch (error) {
         if (!error.isNotFound && !error.isConflict) rethrow;
@@ -477,6 +502,7 @@ class TransferController extends ChangeNotifier {
     if (task.sessionId != null) {
       try {
         final existing = await api.getUploadSession(task.sessionId!);
+        _checkStop(task.id, generation);
         if (existing.state == 'completed') {
           task.status = TransferStatus.completed;
           task.nodeId = existing.resultNodeId ?? task.nodeId;
@@ -484,7 +510,7 @@ class TransferController extends ChangeNotifier {
           task.transferredBytes = task.sizeBytes;
           task.error = null;
           task.updatedAt = _now();
-          await _persist(task);
+          await _persist(task, generation: generation);
           _settleWaiters(task);
           _dataVersion++;
           return;
@@ -513,6 +539,7 @@ class TransferController extends ChangeNotifier {
           mimeType: task.mimeType,
           checksumSha256: checksum,
         );
+        _checkStop(task.id, generation);
         if (check.contentDuplicate != null) {
           final auto = task.autoPolicy;
           if (auto != null) {
@@ -525,7 +552,7 @@ class TransferController extends ChangeNotifier {
                 checksumSha256: checksum,
                 policy: auto,
               );
-              await _completeUpload(task, result);
+              await _completeUpload(task, result, generation);
               return;
             } on ApiException catch (error) {
               if (!error.isNotFound && !error.isConflict) rethrow;
@@ -539,7 +566,7 @@ class TransferController extends ChangeNotifier {
             task.canOverwrite = check.overwriteTarget != null;
             task.error = '云端已存在内容相同的文件「${check.contentDuplicate!.name}」';
             task.updatedAt = _now();
-            await _persist(task);
+            await _persist(task, generation: generation);
             _settleWaiters(task);
             _notify(force: true);
             return;
@@ -555,6 +582,7 @@ class TransferController extends ChangeNotifier {
         sizeBytes: task.sizeBytes,
         mimeType: task.mimeType,
       );
+      _checkStop(task.id, generation);
       uploadedParts = 0;
       task.sessionId = session.id;
       task.uploadedParts = 0;
@@ -563,7 +591,7 @@ class TransferController extends ChangeNotifier {
       task.status = TransferStatus.running;
       task.error = null;
       task.updatedAt = _now();
-      await _persist(task);
+      await _persist(task, generation: generation);
       _notify(force: true);
     }
 
@@ -585,6 +613,7 @@ class TransferController extends ChangeNotifier {
         await handle.setPosition(offset);
         final bytes = await handle.read(length);
         await api.uploadPart(session.id, partNo, bytes);
+        _checkStop(task.id, generation);
         uploadedParts = partNo;
         task.uploadedParts = uploadedParts;
         task.transferredBytes = math.min(
@@ -596,7 +625,7 @@ class TransferController extends ChangeNotifier {
             : uploadedParts / session.partCount;
         task.status = TransferStatus.running;
         task.updatedAt = _now();
-        await _persist(task);
+        await _persist(task, generation: generation);
         _notify();
       }
     } finally {
@@ -607,6 +636,7 @@ class TransferController extends ChangeNotifier {
     UploadCheck check;
     try {
       check = await api.checkUpload(session.id);
+      _checkStop(task.id, generation);
     } on ApiException catch (error) {
       final recoverable =
           error.statusCode == 400 ||
@@ -623,7 +653,7 @@ class TransferController extends ChangeNotifier {
       final auto = task.autoPolicy;
       if (auto != null) {
         final result = await api.completeUpload(session.id, auto);
-        await _completeUpload(task, result);
+        await _completeUpload(task, result, generation);
         return;
       }
       task.status = TransferStatus.conflict;
@@ -634,7 +664,7 @@ class TransferController extends ChangeNotifier {
       task.canOverwrite = check.overwriteTarget != null;
       task.error = '目标位置已存在同名项目「${check.nameConflict!.name}」';
       task.updatedAt = _now();
-      await _persist(task);
+      await _persist(task, generation: generation);
       _settleWaiters(task);
       _notify(force: true);
       return;
@@ -654,7 +684,7 @@ class TransferController extends ChangeNotifier {
       }
       rethrow;
     }
-    await _completeUpload(task, result);
+    await _completeUpload(task, result, generation);
   }
 
   Future<void> _resetUploadSession(TransferTask task) async {
@@ -670,7 +700,9 @@ class TransferController extends ChangeNotifier {
   Future<void> _completeUpload(
     TransferTask task,
     UploadFinalizeResult result,
+    int generation,
   ) async {
+    _checkStop(task.id, generation);
     task.status = TransferStatus.completed;
     task.nodeId = result.node.id;
     task.name = result.node.name;
@@ -680,7 +712,8 @@ class TransferController extends ChangeNotifier {
     task.suggestedName = null;
     task.contentDuplicate = false;
     task.updatedAt = _now();
-    await _persist(task);
+    await _persist(task, generation: generation);
+    if (generation != _generation) return;
     _settleWaiters(task);
     _dataVersion++;
   }
@@ -710,7 +743,7 @@ class TransferController extends ChangeNotifier {
         final now = DateTime.now();
         if (now.difference(lastPersist) > const Duration(seconds: 1)) {
           lastPersist = now;
-          unawaited(_persist(task));
+          unawaited(_persist(task, generation: generation));
         }
         _notify();
       },
@@ -723,7 +756,8 @@ class TransferController extends ChangeNotifier {
     task.transferredBytes = size;
     task.error = null;
     task.updatedAt = _now();
-    await _persist(task);
+    await _persist(task, generation: generation);
+    _checkStop(task.id, generation);
     await offline.saveOffline(
       node: RDriveNode(
         id: nodeId,
@@ -743,12 +777,17 @@ class TransferController extends ChangeNotifier {
     _dataVersion++;
   }
 
-  Future<void> _fail(TransferTask task, String message) async {
+  Future<void> _fail(
+    TransferTask task,
+    String message, {
+    int? generation,
+  }) async {
+    if (generation != null && generation != _generation) return;
     if (!_tasks.contains(task)) return;
     task.status = TransferStatus.failed;
     task.error = message;
     task.updatedAt = _now();
-    await _persist(task);
+    await _persist(task, generation: generation);
     _settleWaiters(task);
     _notify(force: true);
   }
@@ -813,9 +852,16 @@ class TransferController extends ChangeNotifier {
     return null;
   }
 
-  Future<void> _persist(TransferTask task) async {
+  Future<void> _persist(TransferTask task, {int? generation}) async {
+    if (generation != null &&
+        (generation != _generation || !_tasks.contains(task))) {
+      return;
+    }
     try {
       await db.upsertTransfer(task);
+      if (generation != null && generation != _generation) {
+        await db.deleteTransfer(task.id);
+      }
     } catch (_) {
       // Persistence failures should not break an in-flight transfer.
     }

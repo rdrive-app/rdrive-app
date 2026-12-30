@@ -34,16 +34,19 @@ class FileRepository {
     final trimmed = query?.trim() ?? '';
     final cacheable = trimmed.isEmpty;
     final key = parentId ?? _rootKey;
+    final token = api.token;
+    final baseUrl = api.baseUrl;
     try {
       final nodes = await api.listNodes(
         parentId: cacheable ? parentId : null,
         query: trimmed.isEmpty ? null : trimmed,
       );
-      if (cacheable) {
+      if (cacheable && api.token == token && api.baseUrl == baseUrl) {
         unawaited(db.upsertCachedNodes(key, nodes));
       }
       return FileListResult(nodes: nodes);
     } on ApiException catch (error) {
+      if (api.token != token || api.baseUrl != baseUrl) rethrow;
       if (cacheable && !error.isUnauthorized) {
         final cached = await db.cachedNodes(key);
         if (cached.isNotEmpty) {

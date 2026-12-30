@@ -28,6 +28,8 @@ class MediaCacheService {
 
   Future<Uint8List?> derivative(ApiClient api, String nodeId, String profile) {
     return _inflight.putIfAbsent('$nodeId:$profile', () async {
+      final token = api.token;
+      final baseUrl = api.baseUrl;
       try {
         final directory = await _cacheDirectory();
         final safeNode = nodeId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
@@ -38,6 +40,7 @@ class MediaCacheService {
           return bytes;
         }
         final bytes = await api.fetchDerivativeBytes(nodeId, profile);
+        if (api.token != token || api.baseUrl != baseUrl) return null;
         await file.writeAsBytes(bytes, flush: true);
         unawaited(_prune());
         return bytes;

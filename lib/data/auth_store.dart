@@ -37,6 +37,7 @@ class AuthStore {
   static const _languageKey = 'rdrive_language';
   static const _deviceTokenKey = 'rdrive_device_token';
   static const _deviceIdKey = 'rdrive_device_id';
+  static const _accountKeyKey = 'rdrive_account_key';
 
   final FlutterSecureStorage _secure;
 
@@ -148,6 +149,17 @@ class AuthStore {
     } catch (_) {
       // ignore
     }
+  }
+
+  Future<String?> accountKey() async {
+    final prefs = await SharedPreferences.getInstance();
+    final value = prefs.getString(_accountKeyKey);
+    return value == null || value.isEmpty ? null : value;
+  }
+
+  Future<void> saveAccountKey(String key) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_accountKeyKey, key);
   }
 
   Future<void> saveThemeMode(ThemeMode mode) async {
