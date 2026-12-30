@@ -224,8 +224,8 @@ void main() {
     final dark = RDriveTheme.dark();
     final lightColors = light.extension<RDriveColors>()!;
     final darkColors = dark.extension<RDriveColors>()!;
-    expect(lightColors.primary, const Color(0xFF0666EB));
-    expect(lightColors.shell, const Color(0xFFF1F3F5));
+    expect(lightColors.primary, const Color(0xFF315DEB));
+    expect(lightColors.shell, const Color(0xFFEFF2F9));
     expect(darkColors.primary, const Color(0xFF4D8DF7));
     expect(darkColors.shell, const Color(0xFF14161A));
     expect(light.textTheme.bodyMedium?.fontFamily, 'Geist');

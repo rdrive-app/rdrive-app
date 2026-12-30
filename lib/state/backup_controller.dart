@@ -1090,11 +1090,12 @@ class BackupController extends ChangeNotifier {
         message: '备份正在进行中',
       );
     }
-    final backedUp = await photos.backedUpIds();
+    final sourceAssets = source.toList(growable: false);
+    final backedUp = await photos.backedUpIds(assets: sourceAssets);
     if (!current()) return _scopeChangedResult;
     final seen = <String>{};
     final assets = <AssetEntity>[];
-    for (final asset in source) {
+    for (final asset in sourceAssets) {
       if (!seen.add(asset.id)) continue;
       if (backedUp.contains(asset.id) &&
           (confirmedRepair != asset.id || !needsRepair(asset.id))) {
@@ -1170,13 +1171,10 @@ class BackupController extends ChangeNotifier {
   }
 
   Future<_CandidateCollection> _collectPending() async {
-    final backedUp = await photos.backedUpIds();
-    backedUp.addAll(await db.photoCloudMissingIds());
     final candidates = <_BackupCandidate>[];
     final candidateIndex = <String, int>{};
 
-    bool eligible(AssetEntity asset) {
-      if (backedUp.contains(asset.id)) return false;
+    bool supported(AssetEntity asset) {
       if (asset.type == AssetType.image && !preferences.includePhotos) {
         return false;
       }
@@ -1206,7 +1204,7 @@ class BackupController extends ChangeNotifier {
           );
           if (batch.isEmpty) break;
           for (final asset in batch) {
-            if (!eligible(asset)) continue;
+            if (!supported(asset)) continue;
             final ref = _AlbumRef(album.id, album.name);
             final existingIndex = candidateIndex[asset.id];
             if (existingIndex == null) {
@@ -1234,7 +1232,7 @@ class BackupController extends ChangeNotifier {
         final batch = await path.getAssetListPaged(page: page, size: 250);
         if (batch.isEmpty) break;
         for (final asset in batch) {
-          if (!eligible(asset)) continue;
+          if (!supported(asset)) continue;
           candidateIndex[asset.id] = candidates.length;
           candidates.add(_BackupCandidate(asset));
         }
@@ -1242,6 +1240,14 @@ class BackupController extends ChangeNotifier {
         if (batch.length < 250) break;
       }
     }
+
+    final backedUp = await photos.backedUpIds(
+      assets: candidates.map((candidate) => candidate.asset),
+    );
+    backedUp.addAll(await db.photoCloudMissingIds());
+    candidates.removeWhere(
+      (candidate) => backedUp.contains(candidate.asset.id),
+    );
 
     if (preferences.destinationMode ==
         BackupDestinationMode.mirrorAlbumFolders) {

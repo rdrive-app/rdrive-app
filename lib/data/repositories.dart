@@ -9,6 +9,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'api_client.dart';
 import 'local_database.dart';
 import 'models.dart';
+import '../utils/source_identity.dart';
 
 class FileListResult {
   const FileListResult({
@@ -362,7 +363,43 @@ class PhotoRepository {
 
   Future<void> clearFileCache() => PhotoManager.clearFileCache();
 
-  Future<Set<String>> backedUpIds() => db.photoBackedUpIds();
+  Future<Set<String>> backedUpIds({Iterable<AssetEntity>? assets}) async {
+    final backedUp = await db.photoBackedUpIds();
+    if (assets == null) return backedUp;
+    final known = {...backedUp, ...await db.photoCloudMissingIds()};
+    final seen = <String>{};
+    for (final asset in assets) {
+      final id = asset.id;
+      if (!known.contains(id) || !seen.add(id)) continue;
+      final fingerprint = await db.mediaFingerprint(assetId: id, role: 'media');
+      if (fingerprint == null) continue;
+      if (!sourceRevisionDiffers(
+        asset.modifiedDateTime.millisecondsSinceEpoch,
+        fingerprint.modifiedAt,
+      )) {
+        continue;
+      }
+      var current = true;
+      try {
+        final origin = await originFiles(asset);
+        if (origin != null) {
+          final stat = await origin.image.stat();
+          current = fingerprintMatchesSource(
+            sourceSize: stat.size,
+            sourceModifiedMs: stat.modified.millisecondsSinceEpoch,
+            recordedSize: fingerprint.sizeBytes,
+            recordedModifiedMs: fingerprint.modifiedAt,
+          );
+        }
+      } on Exception {
+        current = true;
+      }
+      if (current) continue;
+      await db.forgetReusedPhotoAsset(id);
+      backedUp.remove(id);
+    }
+    return backedUp;
+  }
 
   Future<Set<String>> failedIds() => db.photoFailedIds();
 

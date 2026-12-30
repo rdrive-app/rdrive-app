@@ -934,6 +934,17 @@ class LocalDatabase {
   }
 
   Future<void> invalidatePhotoContent(String assetId) async {
+    await _dropPhotoBindings(assetId, includeFingerprints: false);
+  }
+
+  Future<void> forgetReusedPhotoAsset(String assetId) async {
+    await _dropPhotoBindings(assetId, includeFingerprints: true);
+  }
+
+  Future<void> _dropPhotoBindings(
+    String assetId, {
+    required bool includeFingerprints,
+  }) async {
     final db = await database;
     await db.transaction((txn) async {
       await txn.delete(
@@ -961,6 +972,13 @@ class LocalDatabase {
         where: 'asset_id = ?',
         whereArgs: [assetId],
       );
+      if (includeFingerprints) {
+        await txn.delete(
+          'media_fingerprints',
+          where: 'asset_id = ?',
+          whereArgs: [assetId],
+        );
+      }
     });
   }
 

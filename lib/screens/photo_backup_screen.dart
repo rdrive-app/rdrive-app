@@ -311,11 +311,19 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
       }
       final total = await path.assetCountAsync;
       final list = await path.getAssetListPaged(page: 0, size: _pageSize);
+      final backedUp = await _controller.photos.backedUpIds(assets: list);
+      final missing = await _controller.photos.cloudMissingIds();
       if (!mounted) return;
       setState(() {
         _path = path;
         _totalAssets = total;
         _assets = list;
+        _backedUp
+          ..clear()
+          ..addAll(backedUp);
+        _missing
+          ..clear()
+          ..addAll(missing);
         _page = 1;
         _hasMore = list.length >= _pageSize && list.length < total;
         _loadingAssets = false;
@@ -335,8 +343,16 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     setState(() => _loadingMore = true);
     try {
       final list = await path.getAssetListPaged(page: _page, size: _pageSize);
+      final backedUp = await _controller.photos.backedUpIds(assets: list);
+      final missing = await _controller.photos.cloudMissingIds();
       if (!mounted) return;
       setState(() {
+        _backedUp
+          ..clear()
+          ..addAll(backedUp);
+        _missing
+          ..clear()
+          ..addAll(missing);
         if (list.isNotEmpty) {
           _assets.addAll(list);
           _page++;
