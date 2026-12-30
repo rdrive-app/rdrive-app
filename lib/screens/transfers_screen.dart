@@ -151,13 +151,13 @@ class _TransferCard extends StatelessWidget {
     return RDriveCard(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.fromLTRB(12, 11, 8, 11),
-      borderRadius: 13,
+      borderRadius: 17,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              RDriveFileIcon(name: task.name, size: 38),
+              RDriveFileIcon(name: task.name, size: 42),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(

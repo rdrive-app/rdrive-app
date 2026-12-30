@@ -420,7 +420,7 @@ class RDriveCard extends StatelessWidget {
     this.margin,
     this.onTap,
     this.onLongPress,
-    this.borderRadius = 14,
+    this.borderRadius = 19,
     this.color,
     this.borderColor,
   });
@@ -446,13 +446,13 @@ class RDriveCard extends StatelessWidget {
         border: Border.all(
           color:
               borderColor ??
-              colors.border.withValues(alpha: isDark ? 0.9 : 0.8),
+              colors.border.withValues(alpha: isDark ? 0.7 : 0.28),
         ),
         boxShadow: isDark
             ? null
             : [
                 BoxShadow(
-                  color: const Color(0xFF1D2430).withValues(alpha: 0.035),
+                  color: const Color(0xFF1D2430).withValues(alpha: 0.065),
                   blurRadius: 12,
                   offset: const Offset(0, 3),
                 ),
@@ -545,12 +545,12 @@ class RDriveFilterChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? colors.foreground : colors.card,
+          color: selected ? colors.primary : colors.card,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
             color: selected
-                ? colors.foreground
-                : colors.border.withValues(alpha: 0.85),
+                ? colors.primary
+                : colors.border.withValues(alpha: 0.4),
           ),
         ),
         child: Text(
@@ -558,7 +558,7 @@ class RDriveFilterChip extends StatelessWidget {
           style: TextStyle(
             fontSize: 11.5,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? colors.background : colors.mutedForeground,
+            color: selected ? colors.onPrimary : colors.mutedForeground,
             height: 1.2,
           ),
         ),
@@ -757,7 +757,7 @@ class RDriveTopBar extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 22,
+                    fontSize: 25,
                     fontWeight: FontWeight.w700,
                     color: colors.foreground,
                     letterSpacing: -0.3,
@@ -901,8 +901,8 @@ class RDriveSegment extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: colors.secondary,
-        borderRadius: BorderRadius.circular(11),
+        color: colors.foreground.withValues(alpha: 0.065),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
         children: [
@@ -920,7 +920,15 @@ class RDriveSegment extends StatelessWidget {
                     color: i == index
                         ? colors.card
                         : colors.card.withValues(alpha: 0),
-                    borderRadius: BorderRadius.circular(9),
+                    borderRadius: BorderRadius.circular(11),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xff112750)
+                            .withValues(alpha: i == index ? 0.11 : 0),
+                        blurRadius: 7,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                     border: Border.all(
                       color: i == index
                           ? colors.border.withValues(alpha: 0.8)
@@ -934,7 +942,7 @@ class RDriveSegment extends StatelessWidget {
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: i == index
-                          ? colors.foreground
+                          ? colors.primary
                           : colors.mutedForeground,
                     ),
                     child: Text(options[i]),
@@ -1029,7 +1037,7 @@ class RDriveBottomNav extends StatelessWidget {
             ? null
             : [
                 BoxShadow(
-                  color: const Color(0xFF1D2430).withValues(alpha: 0.08),
+                  color: const Color(0xFF102556).withValues(alpha: 0.16),
                   blurRadius: 20,
                   offset: const Offset(0, 6),
                 ),
@@ -1048,8 +1056,8 @@ class RDriveBottomNav extends StatelessWidget {
                   height: double.infinity,
                   decoration: BoxDecoration(
                     color: i == currentIndex
-                        ? colors.accent
-                        : colors.accent.withValues(alpha: 0),
+                        ? colors.primary
+                        : colors.primary.withValues(alpha: 0),
                     borderRadius: BorderRadius.circular(15),
                   ),
                   child: Column(
@@ -1081,7 +1089,7 @@ class RDriveBottomNav extends StatelessWidget {
                               key: ValueKey<bool>(i == currentIndex),
                               size: 22,
                               color: i == currentIndex
-                                  ? colors.onAccent
+                                  ? colors.onPrimary
                                   : colors.mutedForeground,
                             ),
                           ),
@@ -1131,7 +1139,7 @@ class RDriveBottomNav extends StatelessWidget {
                               ? FontWeight.w600
                               : FontWeight.w500,
                           color: i == currentIndex
-                              ? colors.onAccent
+                              ? colors.onPrimary
                               : colors.mutedForeground,
                           height: 1.2,
                         ),

@@ -312,64 +312,54 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
               ),
             ),
             Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: PageView.builder(
-                      controller: _pageController,
-                      itemCount: _assets.length,
-                      onPageChanged: (value) => setState(() => _index = value),
-                      itemBuilder: (context, index) {
-                        final item = _assets[index];
-                        return _LocalMediaPage(
-                          key: ValueKey(item.id),
-                          asset: item,
-                          photos: widget.photos,
-                          active: index == _index,
-                        );
-                      },
-                    ),
-                  ),
-                  Positioned(
-                    top: 10,
-                    right: 16,
-                    child: MediaActionDock(
-                      children: [
-                        MediaActionButton(
-                          icon: PhosphorIconsRegular.downloadSimple,
-                          tooltip: '下载到设备',
-                          busy: _downloading,
-                          onTap: _downloading
-                              ? null
-                              : () => _downloadCurrent(asset),
-                        ),
-                        MediaActionButton(
-                          icon: PhosphorIconsRegular.uploadSimple,
-                          tooltip: '上传到云盘',
-                          busy: _uploading,
-                          onTap: _uploading
-                              ? null
-                              : () => _uploadCurrent(asset),
-                        ),
-                        MediaActionButton(
-                          icon: PhosphorIconsRegular.shareFat,
-                          tooltip: '系统分享',
-                          busy: _sharing,
-                          onTap: _sharing ? null : () => _shareCurrent(asset),
-                        ),
-                        const MediaActionDivider(),
-                        MediaActionButton(
-                          icon: PhosphorIconsRegular.trash,
-                          tooltip: '删除本机文件',
-                          busy: _deleting,
-                          destructive: true,
-                          onTap: _deleting ? null : () => _deleteCurrent(asset),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+              child: PageView.builder(
+                controller: _pageController,
+                itemCount: _assets.length,
+                onPageChanged: (value) => setState(() => _index = value),
+                itemBuilder: (context, index) {
+                  final item = _assets[index];
+                  return _LocalMediaPage(
+                    key: ValueKey(item.id),
+                    asset: item,
+                    photos: widget.photos,
+                    active: index == _index,
+                  );
+                },
               ),
+            ),
+            MediaActionDock(
+              children: [
+                MediaActionButton(
+                  icon: PhosphorIconsRegular.downloadSimple,
+                  label: '下载',
+                  tooltip: '下载到设备',
+                  busy: _downloading,
+                  onTap: _downloading ? null : () => _downloadCurrent(asset),
+                ),
+                MediaActionButton(
+                  icon: PhosphorIconsRegular.uploadSimple,
+                  label: '上传',
+                  tooltip: '上传到云盘',
+                  busy: _uploading,
+                  onTap: _uploading ? null : () => _uploadCurrent(asset),
+                ),
+                MediaActionButton(
+                  icon: PhosphorIconsRegular.shareFat,
+                  label: '分享',
+                  tooltip: '系统分享',
+                  busy: _sharing,
+                  onTap: _sharing ? null : () => _shareCurrent(asset),
+                ),
+
+                MediaActionButton(
+                  icon: PhosphorIconsRegular.trash,
+                  label: '删除',
+                  tooltip: '删除本机文件',
+                  busy: _deleting,
+                  destructive: true,
+                  onTap: _deleting ? null : () => _deleteCurrent(asset),
+                ),
+              ],
             ),
           ],
         ),

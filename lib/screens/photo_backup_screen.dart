@@ -955,8 +955,8 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
           sliver: SliverGrid(
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 3,
-              crossAxisSpacing: 5,
-              mainAxisSpacing: 5,
+              crossAxisSpacing: 3,
+              mainAxisSpacing: 3,
               childAspectRatio: 1,
             ),
             delegate: SliverChildBuilderDelegate(
@@ -1014,8 +1014,8 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
           sliver: SliverGrid(
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 3,
-              crossAxisSpacing: 5,
-              mainAxisSpacing: 5,
+              crossAxisSpacing: 3,
+              mainAxisSpacing: 3,
               childAspectRatio: 1,
             ),
             delegate: SliverChildBuilderDelegate(
@@ -1127,7 +1127,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
       onLongPress: () => _beginSelection(asset),
       scaleOnPress: 0.96,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(8),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -1187,7 +1187,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                   decoration: BoxDecoration(
                     color: colors.primary.withValues(alpha: 0.16),
                     border: Border.all(color: colors.primary, width: 2.5),
-                    borderRadius: BorderRadius.circular(11),
+                    borderRadius: BorderRadius.circular(8),
                   ),
                 ),
               ),
@@ -1277,7 +1277,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
       onLongPress: () => _beginCloudSelection(asset),
       scaleOnPress: 0.96,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(8),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -1349,7 +1349,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                   decoration: BoxDecoration(
                     color: colors.primary.withValues(alpha: 0.16),
                     border: Border.all(color: colors.primary, width: 2.5),
-                    borderRadius: BorderRadius.circular(11),
+                    borderRadius: BorderRadius.circular(8),
                   ),
                 ),
               ),

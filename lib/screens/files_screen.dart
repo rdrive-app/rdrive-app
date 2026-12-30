@@ -903,6 +903,9 @@ class _FilesScreenState extends State<FilesScreen> {
                 delegate: SliverChildBuilderDelegate((context, index) {
                   final entry = _entries[index];
                   return _NodeRow(
+                    first: index == 0,
+                    last: index == _entries.length - 1,
+                    api: _controller.api,
                     entry: entry,
                     isOffline: _offlineIds.contains(entry.node.id),
                     onTap: () => _openEntry(entry),
@@ -939,7 +942,7 @@ class _StorageCard extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: colors.card,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(color: colors.border.withValues(alpha: 0.8)),
           ),
           child: Row(
@@ -949,7 +952,7 @@ class _StorageCard extends StatelessWidget {
                 height: 38,
                 decoration: BoxDecoration(
                   color: colors.accent,
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 alignment: Alignment.center,
                 child: Icon(
@@ -1041,7 +1044,12 @@ class _NoticeBanner extends StatelessWidget {
 }
 
 class _NodeRow extends StatelessWidget {
+  final bool first, last;
+  final ApiClient api;
   const _NodeRow({
+    required this.first,
+    required this.last,
+    required this.api,
     required this.entry,
     required this.isOffline,
     required this.onTap,
@@ -1060,76 +1068,112 @@ class _NodeRow extends StatelessWidget {
     final colors = RDriveColors.of(context);
     final node = entry.node;
     final date = formatDateTime(node.updatedAt).split(' ').first;
-    return RDriveCard(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
-      borderRadius: 13,
+    final nodeIcon = RDriveFileIcon(
+      name: node.name,
+      isFolder: node.isFolder,
+      size: 42,
+    );
+    return RDrivePressable(
       onTap: onTap,
       onLongPress: onLongPress,
-      child: Row(
-        children: [
-          RDriveFileIcon(name: node.name, isFolder: node.isFolder, size: 40),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        node.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w500,
-                          color: colors.foreground,
-                          height: 1.3,
+      scaleOnPress: 0.99,
+      child: Container(
+        decoration: BoxDecoration(
+          color: colors.card,
+          borderRadius: BorderRadius.vertical(
+            top: first ? const Radius.circular(18) : Radius.zero,
+            bottom: last ? const Radius.circular(18) : Radius.zero,
+          ),
+        ),
+        padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
+        child: Row(
+          children: [
+            if (entry.media?.availableProfiles.contains('thumb_md') == true)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(9),
+                child: Image.network(
+                  api.derivativeUri(node.id, 'thumb_md').toString(),
+                  headers: api.authHeaders,
+                  width: 42,
+                  height: 42,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => nodeIcon,
+                ),
+              )
+            else
+              nodeIcon,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                decoration: BoxDecoration(
+                  border: last
+                      ? null
+                      : Border(
+                          bottom: BorderSide(color: colors.border, width: 0.5),
                         ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            node.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w500,
+                              color: colors.foreground,
+                              height: 1.3,
+                            ),
+                          ),
+                        ),
+                        if (entry.isLive) ...[
+                          const SizedBox(width: 6),
+                          RDriveLiveBadge(
+                            durationMs: entry.media?.motionDurationMs,
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      node.isFolder
+                          ? date
+                          : '${entry.isLive ? '实况照片 · ' : ''}${formatBytes(node.sizeBytes)} · $date',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: colors.mutedForeground,
+                        height: 1.3,
                       ),
                     ),
-                    if (entry.isLive) ...[
-                      const SizedBox(width: 6),
-                      RDriveLiveBadge(
-                        durationMs: entry.media?.motionDurationMs,
-                      ),
-                    ],
                   ],
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  node.isFolder
-                      ? date
-                      : '${entry.isLive ? '实况照片 · ' : ''}${formatBytes(node.sizeBytes)} · $date',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: colors.mutedForeground,
-                    height: 1.3,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (isOffline)
-            Padding(
-              padding: const EdgeInsets.only(left: 4),
-              child: Icon(
-                PhosphorIconsRegular.cloudCheck,
-                size: 16,
-                color: colors.success,
               ),
             ),
-          RDriveIconButton(
-            icon: PhosphorIconsRegular.dotsThree,
-            size: 34,
-            iconSize: 18,
-            color: colors.mutedForeground,
-            onPressed: onMore,
-          ),
-        ],
+            if (isOffline)
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Icon(
+                  PhosphorIconsRegular.cloudCheck,
+                  size: 16,
+                  color: colors.success,
+                ),
+              ),
+            RDriveIconButton(
+              icon: PhosphorIconsRegular.dotsThree,
+              size: 34,
+              iconSize: 18,
+              color: colors.mutedForeground,
+              onPressed: onMore,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1162,14 +1206,7 @@ class _NodeGridTile extends StatelessWidget {
         (entry.media?.availableProfiles.contains('thumb_md') ?? false);
     final fallback = Container(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            accent.withValues(alpha: isDark ? 0.18 : 0.12),
-            accent.withValues(alpha: isDark ? 0.06 : 0.035),
-          ],
-        ),
+        color: accent.withValues(alpha: isDark ? 0.12 : 0.05),
       ),
       alignment: Alignment.center,
       child: RDriveFileIcon(name: node.name, isFolder: node.isFolder, size: 48),

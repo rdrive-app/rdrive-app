@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/rdrive_strings.dart';
@@ -14,63 +12,29 @@ class MediaActionDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = RDriveColors.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    const radius = BorderRadius.all(Radius.circular(18));
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.14),
-            blurRadius: 20,
-            spreadRadius: -4,
-            offset: const Offset(0, 6),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: colors.card,
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: colors.border.withValues(alpha: 0.6)),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF14213D).withValues(alpha: 0.1),
+                blurRadius: 20,
+                offset: const Offset(0, 6),
+              ),
+            ],
           ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  colors.card.withValues(alpha: isDark ? 0.78 : 0.84),
-                  colors.card.withValues(alpha: isDark ? 0.64 : 0.68),
-                ],
-              ),
-              borderRadius: radius,
-              border: Border.all(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.12)
-                    : Colors.white.withValues(alpha: 0.86),
-              ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: Row(mainAxisSize: MainAxisSize.min, children: children),
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [for (final button in children) button],
           ),
         ),
       ),
-    );
-  }
-}
-
-class MediaActionDivider extends StatelessWidget {
-  const MediaActionDivider({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = RDriveColors.of(context);
-    return Container(
-      width: 1,
-      height: 16,
-      margin: const EdgeInsets.symmetric(horizontal: 2),
-      color: colors.border.withValues(alpha: 0.85),
     );
   }
 }
@@ -80,6 +44,7 @@ class MediaActionButton extends StatelessWidget {
     super.key,
     required this.icon,
     required this.tooltip,
+    required this.label,
     this.onTap,
     this.busy = false,
     this.progress,
@@ -88,6 +53,7 @@ class MediaActionButton extends StatelessWidget {
 
   final IconData icon;
   final String tooltip;
+  final String label;
   final VoidCallback? onTap;
   final bool busy;
   final double? progress;
@@ -104,7 +70,7 @@ class MediaActionButton extends StatelessWidget {
     return Semantics(
       button: true,
       enabled: enabled,
-      label: tooltip,
+      label: RDriveStrings.translate(tooltip),
       child: Tooltip(
         message: RDriveStrings.translate(tooltip),
         child: Opacity(
@@ -113,26 +79,36 @@ class MediaActionButton extends StatelessWidget {
             onTap: enabled ? onTap : null,
             scaleOnPress: 0.94,
             opacityOnPress: 0.88,
-            child: SizedBox(
-              width: 38,
-              height: 38,
-              child: Center(
-                child: busy
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          value: indicatorValue,
-                          strokeWidth: 2,
-                          color: foreground,
-                          backgroundColor: foreground.withValues(alpha: 0.16),
-                        ),
-                      )
-                    : Icon(
-                        icon,
-                        size: 18,
-                        color: foreground.withValues(alpha: 0.92),
-                      ),
+            child: Container(
+              height: 42,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  busy
+                      ? SizedBox(
+                          width: 17,
+                          height: 17,
+                          child: CircularProgressIndicator(
+                            value: indicatorValue,
+                            strokeWidth: 2,
+                            color: foreground,
+                            backgroundColor: foreground.withValues(alpha: 0.16),
+                          ),
+                        )
+                      : Icon(icon, size: 18, color: foreground),
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: foreground,
+                      fontWeight: FontWeight.w500,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

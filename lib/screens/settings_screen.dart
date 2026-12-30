@@ -19,8 +19,22 @@ import 'sync_albums_screen.dart';
 import 'sync_center_screen.dart';
 import 'space_scan_screen.dart';
 
+enum _Section {
+  general('通用设置', PhosphorIconsRegular.gearSix),
+  network('网络设置', PhosphorIconsRegular.link),
+  sync('同步设置', PhosphorIconsRegular.arrowClockwise),
+  storage('存储与缓存', PhosphorIconsRegular.hardDrives),
+  about('关于', PhosphorIconsRegular.info);
+
+  const _Section(this.title, this.icon);
+  final String title;
+  final IconData icon;
+}
+
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.controller});
+  const SettingsScreen._page(this.controller, this._section);
+  final _Section? _section;
+  const SettingsScreen({super.key, required this.controller}) : _section = null;
 
   final AppController controller;
 
@@ -29,6 +43,18 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  void _openSection(_Section section) {
+    if (section == _Section.network) {
+      unawaited(_openEndpoints());
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SettingsScreen._page(_controller, section),
+      ),
+    );
+  }
+
   AppController get _controller => widget.controller;
   int? _cacheBytes;
   bool _avatarBusy = false;
@@ -36,9 +62,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    unawaited(_controller.backup.maybeAutoBackup());
-    unawaited(_loadCacheUsage());
-    unawaited(_controller.refreshAvatar());
+    if (widget._section == null) {
+      unawaited(_controller.backup.maybeAutoBackup());
+      unawaited(_controller.refreshAvatar());
+    }
+    if (widget._section == _Section.storage) unawaited(_loadCacheUsage());
   }
 
   Future<void> _pickAvatar() async {
@@ -197,7 +225,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             return Column(
               children: [
                 RDriveTopBar(
-                  title: '设置',
+                  title: widget._section?.title ?? '设置',
                   leading: RDriveIconButton(
                     icon: PhosphorIconsRegular.arrowLeft,
                     tooltip: '返回',
@@ -210,486 +238,529 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        RDriveCard(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(
-                                children: [
-                                  Stack(
-                                    clipBehavior: Clip.none,
-                                    children: [
-                                      RDriveUserAvatar(
-                                        username: user?.username ?? '',
-                                        bytes: _controller.avatarBytes,
-                                        size: 48,
-                                        loading: _avatarBusy,
-                                        onTap: _pickAvatar,
-                                      ),
-                                      if (!_avatarBusy)
-                                        Positioned(
-                                          right: -2,
-                                          bottom: -2,
-                                          child: IgnorePointer(
-                                            child: Container(
-                                              width: 18,
-                                              height: 18,
-                                              decoration: BoxDecoration(
-                                                color: colors.primary,
-                                                shape: BoxShape.circle,
-                                                border: Border.all(
-                                                  color: colors.card,
-                                                  width: 2,
+                        if (widget._section == null) ...[
+                          RDriveCard(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        RDriveUserAvatar(
+                                          username: user?.username ?? '',
+                                          bytes: _controller.avatarBytes,
+                                          size: 54,
+                                          loading: _avatarBusy,
+                                          onTap: _pickAvatar,
+                                        ),
+                                        if (!_avatarBusy)
+                                          Positioned(
+                                            right: -2,
+                                            bottom: -2,
+                                            child: IgnorePointer(
+                                              child: Container(
+                                                width: 18,
+                                                height: 18,
+                                                decoration: BoxDecoration(
+                                                  color: colors.primary,
+                                                  shape: BoxShape.circle,
+                                                  border: Border.all(
+                                                    color: colors.card,
+                                                    width: 2,
+                                                  ),
                                                 ),
-                                              ),
-                                              alignment: Alignment.center,
-                                              child: Icon(
-                                                PhosphorIconsRegular
-                                                    .pencilSimple,
-                                                size: 9,
-                                                color: colors.onPrimary,
+                                                alignment: Alignment.center,
+                                                child: Icon(
+                                                  PhosphorIconsRegular
+                                                      .pencilSimple,
+                                                  size: 9,
+                                                  color: colors.onPrimary,
+                                                ),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          user?.username ?? '未登录',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w600,
-                                            color: colors.foreground,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          _controller.api.baseUrl,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: colors.mutedForeground,
-                                          ),
-                                        ),
                                       ],
                                     ),
-                                  ),
-                                  RDriveBadge(
-                                    label: network.lastError == null
-                                        ? '已连接'
-                                        : '连接失败',
-                                    icon: network.lastError == null
-                                        ? PhosphorIconsRegular.shieldCheck
-                                        : PhosphorIconsRegular.warningCircle,
-                                  ),
-                                  if (user?.hasAvatar ?? false) ...[
-                                    const SizedBox(width: 2),
-                                    RDriveIconButton(
-                                      icon: PhosphorIconsRegular.trash,
-                                      tooltip: '移除头像',
-                                      size: 30,
-                                      iconSize: 16,
-                                      color: colors.mutedForeground,
-                                      onPressed: _avatarBusy
-                                          ? null
-                                          : _removeAvatar,
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            user?.username ?? '未登录',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 19,
+                                              fontWeight: FontWeight.w600,
+                                              color: colors.foreground,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            _controller.api.baseUrl,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: colors.mutedForeground,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    RDriveBadge(
+                                      color: network.lastError == null
+                                          ? colors.success
+                                          : colors.destructive,
+                                      background:
+                                          (network.lastError == null
+                                                  ? colors.success
+                                                  : colors.destructive)
+                                              .withValues(alpha: 0.16),
+                                      label: network.lastError == null
+                                          ? '已连接'
+                                          : '连接失败',
+                                      icon: network.lastError == null
+                                          ? PhosphorIconsRegular.shieldCheck
+                                          : PhosphorIconsRegular.warningCircle,
+                                    ),
+                                    if (user?.hasAvatar ?? false) ...[
+                                      const SizedBox(width: 2),
+                                      RDriveIconButton(
+                                        icon: PhosphorIconsRegular.trash,
+                                        tooltip: '移除头像',
+                                        size: 30,
+                                        iconSize: 16,
+                                        color: colors.mutedForeground,
+                                        onPressed: _avatarBusy
+                                            ? null
+                                            : _removeAvatar,
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                                Row(
+                                  children: [
+                                    Text(
+                                      '存储空间',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: colors.mutedForeground,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    Text(
+                                      quota > 0
+                                          ? '${formatBytes(used)} / ${formatBytes(quota)}'
+                                          : '已用 ${formatBytes(used)}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: colors.foreground,
+                                      ),
                                     ),
                                   ],
+                                ),
+                                const SizedBox(height: 8),
+                                LinearProgressIndicator(
+                                  value: ratio,
+                                  color: colors.primary,
+                                  backgroundColor: colors.secondary,
+                                  minHeight: 6,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          RDriveCard(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 4,
+                            ),
+                            child: Column(
+                              children: [
+                                for (final section in _Section.values) ...[
+                                  if (section.index > 0)
+                                    _SettingDivider(color: colors.border),
+                                  _SettingNavRow(
+                                    icon: section.icon,
+                                    title: section.title,
+                                    value: switch (section) {
+                                      _Section.network =>
+                                        network.route == EndpointRoute.private
+                                            ? '内网'
+                                            : '外网',
+                                      _Section.sync =>
+                                        prefs.autoBackupEnabled ? '已开启' : '已关闭',
+                                      _ => '',
+                                    },
+                                    onTap: () => _openSection(section),
+                                  ),
                                 ],
-                              ),
-                              const SizedBox(height: 16),
-                              Row(
-                                children: [
-                                  Text(
-                                    '存储空间',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500,
-                                      color: colors.mutedForeground,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  Text(
-                                    quota > 0
-                                        ? '${formatBytes(used)} / ${formatBytes(quota)}'
-                                        : '已用 ${formatBytes(used)}',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: colors.foreground,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              RDriveProgressBar(value: ratio),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        const RDriveSectionTitle('连接与同步'),
-                        RDriveCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 4,
-                          ),
-                          child: Column(
-                            children: [
-                              _SettingNavRow(
-                                icon: PhosphorIconsRegular.link,
-                                title: '网络与服务器',
-                                subtitle: (network.profile?.autoSwitch ?? true)
-                                    ? '自动切换已开启'
-                                    : '自动切换已关闭',
-                                value: network.route == EndpointRoute.private
-                                    ? '内网'
-                                    : '外网',
-                                onTap: _openEndpoints,
-                              ),
-                              _SettingDivider(color: colors.border),
-                              _SettingNavRow(
-                                icon: PhosphorIconsRegular.arrowClockwise,
-                                title: '同步中心',
-                                subtitle: backup.running
-                                    ? '正在处理 ${backup.done} / ${backup.total}'
-                                    : backup.jobSummary.failed > 0
-                                    ? '${backup.jobSummary.failed} 项失败或待处理'
-                                    : null,
-                                value: '管理',
-                                onTap: _openSyncCenter,
-                              ),
-                              _SettingDivider(color: colors.border),
-                              _SettingNavRow(
-                                icon: PhosphorIconsRegular.hardDrives,
-                                title: '释放空间',
-                                subtitle: '预估本机可释放容量',
-                                value: '扫描',
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => SpaceScanScreen(
-                                      controller: _controller,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        const RDriveSectionTitle('相册备份'),
-                        RDriveCard(
-                          padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
-                          child: Column(
-                            children: [
-                              _SettingSwitchRow(
-                                icon: PhosphorIconsRegular.cloudArrowUp,
-                                title: '自动备份',
-                                subtitle: backup.running
-                                    ? '正在备份 ${backup.done} / ${backup.total}'
-                                    : backup.jobSummary.failed > 0
-                                    ? '${backup.jobSummary.failed} 项待处理'
-                                    : null,
-                                value: prefs.autoBackupEnabled,
-                                onChanged: (value) => unawaited(
-                                  _updateBackup(
-                                    prefs.copyWith(autoBackupEnabled: value),
-                                  ),
-                                ),
-                              ),
-                              _SettingDivider(color: colors.border),
-                              _SettingSwitchRow(
-                                icon: PhosphorIconsRegular.images,
-                                title: '照片',
-                                value: prefs.includePhotos,
-                                onChanged: (value) => unawaited(
-                                  _updateBackup(
-                                    prefs.copyWith(includePhotos: value),
-                                  ),
-                                ),
-                              ),
-                              _SettingDivider(color: colors.border),
-                              _SettingSwitchRow(
-                                icon: PhosphorIconsRegular.filmStrip,
-                                title: '视频',
-                                value: prefs.includeVideos,
-                                onChanged: (value) => unawaited(
-                                  _updateBackup(
-                                    prefs.copyWith(includeVideos: value),
-                                  ),
-                                ),
-                              ),
-                              _SettingDivider(color: colors.border),
-                              _SettingSwitchRow(
-                                icon: PhosphorIconsRegular.wifiHigh,
-                                title: '仅 Wi-Fi',
-                                value: prefs.wifiOnly,
-                                onChanged: (value) => unawaited(
-                                  _updateBackup(
-                                    prefs.copyWith(wifiOnly: value),
-                                  ),
-                                ),
-                              ),
-                              _SettingDivider(color: colors.border),
-                              _SettingSwitchRow(
-                                icon: PhosphorIconsRegular.lightning,
-                                title: '仅充电时',
-                                value: prefs.chargingOnly,
-                                onChanged: (value) => unawaited(
-                                  _updateBackup(
-                                    prefs.copyWith(chargingOnly: value),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        RDriveButton(
-                          label: backup.running
-                              ? '正在备份 ${backup.done} / ${backup.total}'
-                              : '立即备份',
-                          icon: PhosphorIconsRegular.cloudArrowUp,
-                          loading: backup.running,
-                          expanded: true,
-                          onPressed: canManualBackup ? _backupNow : null,
-                        ),
-                        if (!prefs.includePhotos && !prefs.includeVideos)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Text(
-                              '至少选择一种媒体类型',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: colors.mutedForeground,
-                              ),
+                              ],
                             ),
                           ),
-                        if (backup.gateMessage != null &&
-                            prefs.autoBackupEnabled &&
-                            !backup.running)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Text(
-                              backup.gateMessage!,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: colors.mutedForeground,
-                              ),
+                          const SizedBox(height: 22),
+                          RDriveButton(
+                            label: '退出登录',
+                            icon: PhosphorIconsRegular.signOut,
+                            variant: RDriveButtonVariant.dangerGhost,
+                            expanded: true,
+                            onPressed: () async {
+                              final confirmed = await showConfirmDialog(
+                                context,
+                                title: '退出登录',
+                                message: '正在进行的传输将停止，离线缓存会保留。',
+                                confirmLabel: '退出登录',
+                                destructive: true,
+                              );
+                              if (confirmed != true || !context.mounted) return;
+                              Navigator.of(context).pop();
+                              await _controller.logout();
+                            },
+                          ),
+                        ],
+                        if (widget._section == _Section.sync) ...[
+                          RDriveCard(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 4,
                             ),
-                          )
-                        else if (backup.lastMessage != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Text(
-                              backup.lastMessage!,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: colors.mutedForeground,
-                              ),
+                            child: _SettingNavRow(
+                              icon: PhosphorIconsRegular.arrowClockwise,
+                              title: '同步中心',
+                              subtitle: backup.running
+                                  ? '正在处理 ${backup.done} / ${backup.total}'
+                                  : backup.jobSummary.failed > 0
+                                  ? '${backup.jobSummary.failed} 项失败或待处理'
+                                  : null,
+                              value: '管理',
+                              onTap: _openSyncCenter,
                             ),
                           ),
-                        const SizedBox(height: 20),
-                        const RDriveSectionTitle('同步范围'),
-                        RDriveCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 4,
-                          ),
-                          child: _SettingNavRow(
-                            icon: PhosphorIconsRegular.images,
-                            title: '同步相册',
-                            subtitle:
-                                prefs.syncScope == BackupSyncScope.allMedia
-                                ? null
-                                : backup.selectedAlbumIds.isEmpty
-                                ? '未选择相册'
-                                : '${backup.selectedAlbumIds.length} 个相册',
-                            value: prefs.syncScope == BackupSyncScope.allMedia
-                                ? '全部媒体'
-                                : '仅所选',
-                            onTap: _openSyncAlbums,
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        const RDriveSectionTitle('云端保存'),
-                        RDriveCard(
-                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              RDriveSegment(
-                                options: const ['专属空间', '同名文件夹'],
-                                index:
-                                    prefs.destinationMode ==
-                                        BackupDestinationMode.dedicatedSpace
-                                    ? 0
-                                    : 1,
-                                onChanged: (index) => unawaited(
-                                  _updateBackup(
-                                    prefs.copyWith(
-                                      destinationMode: index == 0
-                                          ? BackupDestinationMode.dedicatedSpace
-                                          : BackupDestinationMode
-                                                .mirrorAlbumFolders,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              if (prefs.destinationMode ==
-                                  BackupDestinationMode.dedicatedSpace) ...[
-                                _SettingNavRow(
-                                  icon: PhosphorIconsRegular.folder,
-                                  title: '同步目录',
-                                  value: prefs.dedicatedFolderName,
-                                  dense: true,
-                                  onTap: () => _editFolderName(
-                                    title: '同步目录名称',
-                                    initialValue: prefs.dedicatedFolderName,
-                                    onSaved: (value) => unawaited(
-                                      _updateBackup(
-                                        prefs.copyWith(
-                                          dedicatedFolderName: value,
-                                        ),
-                                      ),
+                          const SizedBox(height: 18),
+                          const RDriveSectionTitle('相册备份'),
+                          RDriveCard(
+                            padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+                            child: Column(
+                              children: [
+                                _SettingSwitchRow(
+                                  icon: PhosphorIconsRegular.cloudArrowUp,
+                                  title: '自动备份',
+                                  subtitle: backup.running
+                                      ? '正在备份 ${backup.done} / ${backup.total}'
+                                      : backup.jobSummary.failed > 0
+                                      ? '${backup.jobSummary.failed} 项待处理'
+                                      : null,
+                                  value: prefs.autoBackupEnabled,
+                                  onChanged: (value) => unawaited(
+                                    _updateBackup(
+                                      prefs.copyWith(autoBackupEnabled: value),
                                     ),
                                   ),
                                 ),
                                 _SettingDivider(color: colors.border),
-                                _SettingNavRow(
-                                  icon: PhosphorIconsRegular.hardDrives,
-                                  title: '设备目录',
-                                  value: prefs.deviceFolderName,
-                                  dense: true,
-                                  onTap: () => _editFolderName(
-                                    title: '设备目录名称',
-                                    initialValue: prefs.deviceFolderName,
-                                    onSaved: (value) => unawaited(
-                                      _updateBackup(
-                                        prefs.copyWith(deviceFolderName: value),
+                                _SettingSwitchRow(
+                                  icon: PhosphorIconsRegular.images,
+                                  title: '照片',
+                                  value: prefs.includePhotos,
+                                  onChanged: (value) => unawaited(
+                                    _updateBackup(
+                                      prefs.copyWith(includePhotos: value),
+                                    ),
+                                  ),
+                                ),
+                                _SettingDivider(color: colors.border),
+                                _SettingSwitchRow(
+                                  icon: PhosphorIconsRegular.filmStrip,
+                                  title: '视频',
+                                  value: prefs.includeVideos,
+                                  onChanged: (value) => unawaited(
+                                    _updateBackup(
+                                      prefs.copyWith(includeVideos: value),
+                                    ),
+                                  ),
+                                ),
+                                _SettingDivider(color: colors.border),
+                                _SettingSwitchRow(
+                                  icon: PhosphorIconsRegular.wifiHigh,
+                                  title: '仅 Wi-Fi',
+                                  value: prefs.wifiOnly,
+                                  onChanged: (value) => unawaited(
+                                    _updateBackup(
+                                      prefs.copyWith(wifiOnly: value),
+                                    ),
+                                  ),
+                                ),
+                                _SettingDivider(color: colors.border),
+                                _SettingSwitchRow(
+                                  icon: PhosphorIconsRegular.lightning,
+                                  title: '仅充电时',
+                                  value: prefs.chargingOnly,
+                                  onChanged: (value) => unawaited(
+                                    _updateBackup(
+                                      prefs.copyWith(chargingOnly: value),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          RDriveButton(
+                            label: backup.running
+                                ? '正在备份 ${backup.done} / ${backup.total}'
+                                : '立即备份',
+                            icon: PhosphorIconsRegular.cloudArrowUp,
+                            loading: backup.running,
+                            expanded: true,
+                            onPressed: canManualBackup ? _backupNow : null,
+                          ),
+                          if (!prefs.includePhotos && !prefs.includeVideos)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                '至少选择一种媒体类型',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colors.mutedForeground,
+                                ),
+                              ),
+                            ),
+                          if (backup.gateMessage != null &&
+                              prefs.autoBackupEnabled &&
+                              !backup.running)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                backup.gateMessage!,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colors.mutedForeground,
+                                ),
+                              ),
+                            )
+                          else if (backup.lastMessage != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                backup.lastMessage!,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colors.mutedForeground,
+                                ),
+                              ),
+                            ),
+                          const SizedBox(height: 20),
+                          const RDriveSectionTitle('同步范围'),
+                          RDriveCard(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 4,
+                            ),
+                            child: _SettingNavRow(
+                              icon: PhosphorIconsRegular.images,
+                              title: '同步相册',
+                              subtitle:
+                                  prefs.syncScope == BackupSyncScope.allMedia
+                                  ? null
+                                  : backup.selectedAlbumIds.isEmpty
+                                  ? '未选择相册'
+                                  : '${backup.selectedAlbumIds.length} 个相册',
+                              value: prefs.syncScope == BackupSyncScope.allMedia
+                                  ? '全部媒体'
+                                  : '仅所选',
+                              onTap: _openSyncAlbums,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          const RDriveSectionTitle('云端保存'),
+                          RDriveCard(
+                            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                RDriveSegment(
+                                  options: const ['专属空间', '同名文件夹'],
+                                  index:
+                                      prefs.destinationMode ==
+                                          BackupDestinationMode.dedicatedSpace
+                                      ? 0
+                                      : 1,
+                                  onChanged: (index) => unawaited(
+                                    _updateBackup(
+                                      prefs.copyWith(
+                                        destinationMode: index == 0
+                                            ? BackupDestinationMode
+                                                  .dedicatedSpace
+                                            : BackupDestinationMode
+                                                  .mirrorAlbumFolders,
                                       ),
                                     ),
                                   ),
                                 ),
-                                const SizedBox(height: 4),
-                                _PathPreview(
-                                  path:
-                                      '我的空间 / ${prefs.dedicatedFolderName} / ${prefs.deviceFolderName}',
-                                ),
-                              ] else ...[
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    2,
-                                    0,
-                                    2,
-                                    10,
-                                  ),
-                                  child: Text(
-                                    '按本地相册创建同名文件夹，同一媒体自动复用。',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      height: 1.45,
-                                      color: colors.mutedForeground,
+                                const SizedBox(height: 12),
+                                if (prefs.destinationMode ==
+                                    BackupDestinationMode.dedicatedSpace) ...[
+                                  _SettingNavRow(
+                                    icon: PhosphorIconsRegular.folder,
+                                    title: '同步目录',
+                                    value: prefs.dedicatedFolderName,
+                                    dense: true,
+                                    onTap: () => _editFolderName(
+                                      title: '同步目录名称',
+                                      initialValue: prefs.dedicatedFolderName,
+                                      onSaved: (value) => unawaited(
+                                        _updateBackup(
+                                          prefs.copyWith(
+                                            dedicatedFolderName: value,
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                ),
-                                const _PathPreview(path: '我的空间 / <相册名称>'),
-                                const SizedBox(height: 8),
+                                  _SettingDivider(color: colors.border),
+                                  _SettingNavRow(
+                                    icon: PhosphorIconsRegular.hardDrives,
+                                    title: '设备目录',
+                                    value: prefs.deviceFolderName,
+                                    dense: true,
+                                    onTap: () => _editFolderName(
+                                      title: '设备目录名称',
+                                      initialValue: prefs.deviceFolderName,
+                                      onSaved: (value) => unawaited(
+                                        _updateBackup(
+                                          prefs.copyWith(
+                                            deviceFolderName: value,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  _PathPreview(
+                                    path:
+                                        '我的空间 / ${prefs.dedicatedFolderName} / ${prefs.deviceFolderName}',
+                                  ),
+                                ] else ...[
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      2,
+                                      0,
+                                      2,
+                                      10,
+                                    ),
+                                    child: Text(
+                                      '按本地相册创建同名文件夹，同一媒体自动复用。',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        height: 1.45,
+                                        color: colors.mutedForeground,
+                                      ),
+                                    ),
+                                  ),
+                                  const _PathPreview(path: '我的空间 / <相册名称>'),
+                                  const SizedBox(height: 8),
+                                ],
                               ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        const RDriveSectionTitle('存储与缓存'),
-                        RDriveCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 4,
-                          ),
-                          child: _SettingNavRow(
-                            icon: PhosphorIconsRegular.hardDrives,
-                            title: '预览图缓存',
-                            value: _cacheBytes == null
-                                ? '计算中'
-                                : formatBytes(_cacheBytes!),
-                            onTap: _clearCache,
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        const RDriveSectionTitle('外观'),
-                        RDriveSegment(
-                          options: const ['跟随系统', '浅色', '深色'],
-                          index: themeIndex,
-                          onChanged: (index) {
-                            _controller.setThemeMode(
-                              [
-                                ThemeMode.system,
-                                ThemeMode.light,
-                                ThemeMode.dark,
-                              ][index],
-                            );
-                          },
-                        ),
-                        const SizedBox(height: 20),
-                        const RDriveSectionTitle('语言'),
-                        RDriveSegment(
-                          options: const ['简体中文', 'English'],
-                          index: _controller.language == RDriveLanguage.en
-                              ? 1
-                              : 0,
-                          onChanged: (index) => unawaited(
-                            _controller.setLanguage(
-                              index == 1
-                                  ? RDriveLanguage.en
-                                  : RDriveLanguage.zhHans,
                             ),
                           ),
-                        ),
-                        const SizedBox(height: 20),
-                        const RDriveSectionTitle('关于'),
-                        RDriveCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 4,
+                          const SizedBox(height: 20),
+                        ],
+                        if (widget._section == _Section.general) ...[
+                          const RDriveSectionTitle('外观'),
+                          RDriveSegment(
+                            options: const ['跟随系统', '浅色', '深色'],
+                            index: themeIndex,
+                            onChanged: (index) {
+                              _controller.setThemeMode(
+                                [
+                                  ThemeMode.system,
+                                  ThemeMode.light,
+                                  ThemeMode.dark,
+                                ][index],
+                              );
+                            },
                           ),
-                          child: Column(
-                            children: [
-                              const _InfoRow(label: '版本', value: '0.2.0'),
-                            ],
+                          const SizedBox(height: 20),
+                          const RDriveSectionTitle('语言'),
+                          RDriveSegment(
+                            options: const ['简体中文', 'English'],
+                            index: _controller.language == RDriveLanguage.en
+                                ? 1
+                                : 0,
+                            onChanged: (index) => unawaited(
+                              _controller.setLanguage(
+                                index == 1
+                                    ? RDriveLanguage.en
+                                    : RDriveLanguage.zhHans,
+                              ),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 22),
-                        RDriveButton(
-                          label: '退出登录',
-                          icon: PhosphorIconsRegular.signOut,
-                          variant: RDriveButtonVariant.dangerGhost,
-                          expanded: true,
-                          onPressed: () async {
-                            final confirmed = await showConfirmDialog(
-                              context,
-                              title: '退出登录',
-                              message: '正在进行的传输将停止，离线缓存会保留。',
-                              confirmLabel: '退出登录',
-                              destructive: true,
-                            );
-                            if (confirmed != true || !context.mounted) return;
-                            Navigator.of(context).pop();
-                            await _controller.logout();
-                          },
-                        ),
+                          const SizedBox(height: 20),
+                        ],
+                        if (widget._section == _Section.storage) ...[
+                          RDriveCard(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 4,
+                            ),
+                            child: _SettingNavRow(
+                              icon: PhosphorIconsRegular.hardDrives,
+                              title: '释放空间',
+                              subtitle: '预估本机可释放容量',
+                              value: '扫描',
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      SpaceScanScreen(controller: _controller),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          const RDriveSectionTitle('存储与缓存'),
+                          RDriveCard(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 4,
+                            ),
+                            child: _SettingNavRow(
+                              icon: PhosphorIconsRegular.hardDrives,
+                              title: '预览图缓存',
+                              value: _cacheBytes == null
+                                  ? '计算中'
+                                  : formatBytes(_cacheBytes!),
+                              onTap: _clearCache,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                        ],
+                        if (widget._section == _Section.about) ...[
+                          const RDriveSectionTitle('关于'),
+                          RDriveCard(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 4,
+                            ),
+                            child: Column(
+                              children: [
+                                const _InfoRow(label: '版本', value: '0.2.0'),
+                              ],
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -699,6 +770,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
           },
         ),
       ),
+    );
+  }
+}
+
+class _PreferenceIcon extends StatelessWidget {
+  const _PreferenceIcon(this.icon);
+  final IconData icon;
+  @override
+  Widget build(BuildContext context) {
+    final colors = RDriveColors.of(context);
+    final tint =
+        icon == PhosphorIconsRegular.hardDrives ||
+            icon == PhosphorIconsRegular.images
+        ? colors.fileAudio
+        : icon == PhosphorIconsRegular.arrowClockwise
+        ? colors.fileVideo
+        : colors.primary;
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Icon(icon, size: 20, color: tint),
     );
   }
 }
@@ -725,16 +821,7 @@ class _SettingSwitchRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: colors.secondary,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            alignment: Alignment.center,
-            child: Icon(icon, size: 17, color: colors.mutedForeground),
-          ),
+          _PreferenceIcon(icon),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -743,8 +830,8 @@ class _SettingSwitchRow extends StatelessWidget {
                 Text(
                   title,
                   style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w500,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
                     color: colors.foreground,
                   ),
                 ),
@@ -808,16 +895,7 @@ class _SettingNavRow extends StatelessWidget {
         padding: EdgeInsets.symmetric(vertical: dense ? 10 : 12),
         child: Row(
           children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: colors.secondary,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              alignment: Alignment.center,
-              child: Icon(icon, size: 17, color: colors.mutedForeground),
-            ),
+            _PreferenceIcon(icon),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -826,8 +904,8 @@ class _SettingNavRow extends StatelessWidget {
                   Text(
                     title,
                     style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
                       color: colors.foreground,
                     ),
                   ),
@@ -933,7 +1011,7 @@ class _InfoRow extends StatelessWidget {
               textAlign: TextAlign.right,
               style: TextStyle(
                 fontSize: 13,
-                fontWeight: FontWeight.w500,
+                fontWeight: FontWeight.w600,
                 color: colors.foreground,
               ),
             ),

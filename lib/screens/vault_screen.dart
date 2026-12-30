@@ -649,37 +649,19 @@ class _VaultScreenState extends State<VaultScreen> {
                 child: Column(
                   children: [
                     Container(
-                      width: 68,
-                      height: 68,
+                      width: 64,
+                      height: 64,
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            colors.primary,
-                            Color.lerp(
-                              colors.primary,
-                              const Color(0xFF7C3AED),
-                              0.42,
-                            )!,
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(21),
-                        boxShadow: [
-                          BoxShadow(
-                            color: colors.primary.withValues(alpha: 0.25),
-                            blurRadius: 24,
-                            offset: const Offset(0, 10),
-                          ),
-                        ],
+                        color: colors.accent,
+                        borderRadius: BorderRadius.circular(20),
                       ),
                       alignment: Alignment.center,
                       child: Icon(
                         isSetup
                             ? PhosphorIconsFill.lock
                             : PhosphorIconsFill.shieldCheck,
-                        size: 30,
-                        color: Colors.white,
+                        size: 28,
+                        color: colors.primary,
                       ),
                     ),
                     const SizedBox(height: 20),

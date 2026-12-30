@@ -42,6 +42,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   List<RDriveMediaAsset> _searchResults = const [];
   _TimelineRange _range = _TimelineRange.all;
   bool _loading = true;
+  int _searchGeneration = 0;
   bool _searching = false;
   bool _searchActive = false;
   bool _searchHasMore = false;
@@ -138,6 +139,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       _searchActive = true;
       _searchError = null;
     });
+    final generation = ++_searchGeneration;
     final filter = _rangeFilter();
     try {
       final page = await _controller.media.listMediaPage(
@@ -147,7 +149,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         to: filter.$2,
         hasLocation: filter.$3,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _searchResults = page.items;
         _searchHasMore = page.hasMore;
@@ -155,14 +157,14 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       });
     } on ApiException catch (error) {
       if (error.isUnauthorized) _controller.handleUnauthorized();
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _searching = false;
         _searchResults = const [];
         _searchError = error.message;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _searching = false;
         _searchResults = const [];
@@ -172,6 +174,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   }
 
   void _clearSearch() {
+    _searchGeneration++;
+    _searchHasMore = false;
     _searchController.clear();
     FocusScope.of(context).unfocus();
     setState(() {
@@ -183,9 +187,14 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     });
   }
 
+  Future<void> _refreshHome() async {
+    _clearSearch();
+    if (!_loading) await _load();
+  }
+
   void _setRange(_TimelineRange value) {
     setState(() => _range = value);
-    if (_hasSearchInput) unawaited(_search());
+    unawaited(_search());
   }
 
   Future<void> _openAsset(RDriveMediaAsset asset) {
@@ -265,7 +274,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                 RDriveIconButton(
                   icon: PhosphorIconsRegular.arrowClockwise,
                   tooltip: '刷新',
-                  onPressed: _loading ? null : _load,
+                  onPressed: _refreshHome,
                 ),
                 RDriveIconButton(
                   icon: PhosphorIconsRegular.gearSix,
@@ -276,10 +285,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             ),
             Expanded(
               child: RefreshIndicator(
-                onRefresh: _load,
+                onRefresh: _refreshHome,
                 color: colors.primary,
                 backgroundColor: colors.card,
                 child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
                   children: [
                     _buildSearchCard(colors),
@@ -478,7 +488,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
               scaleOnPress: 0.97,
               child: RDriveCard(
                 padding: const EdgeInsets.all(7),
-                borderRadius: 13,
+                borderRadius: 17,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -559,7 +569,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                 height: 36,
                 decoration: BoxDecoration(
                   color: colors.primary.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 alignment: Alignment.center,
                 child: Icon(

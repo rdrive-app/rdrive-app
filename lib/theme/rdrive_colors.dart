@@ -58,10 +58,10 @@ class RDriveColors extends ThemeExtension<RDriveColors> {
 
   static const light = RDriveColors(
     background: Color(0xFFFFFFFF),
-    foreground: Color(0xFF1D2430),
+    foreground: Color(0xFF15213C),
     card: Color(0xFFFFFFFF),
     popover: Color(0xFFFFFFFF),
-    primary: Color(0xFF0666EB),
+    primary: Color(0xFF315DEB),
     onPrimary: Color(0xFFFFFFFF),
     secondary: Color(0xFFF1F3F5),
     muted: Color(0xFFF3F5F7),
@@ -71,7 +71,7 @@ class RDriveColors extends ThemeExtension<RDriveColors> {
     destructive: Color(0xFFDC3F4A),
     border: Color(0xFFE7E9EE),
     input: Color(0xFFDFE3E9),
-    shell: Color(0xFFF1F3F5),
+    shell: Color(0xFFEFF2F9),
     success: Color(0xFF168554),
     warning: Color(0xFFBD7607),
     fileFolder: Color(0xFFF1A51C),
