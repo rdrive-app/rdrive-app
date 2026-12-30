@@ -39,6 +39,7 @@ Future<bool> _runBackgroundBackup() async {
     }
     final gate = await controller.backup.checkGate(
       checkPermission: !Platform.isAndroid,
+      checkResourceConstraints: !Platform.isAndroid,
     );
     if (!gate.isReady) {
       _debugLog('RDrive background backup skipped: ${gate.status.name}');

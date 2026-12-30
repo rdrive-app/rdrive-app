@@ -1,7 +1,9 @@
 package cn.rdrive.rdrive_app
 
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.BatteryManager
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import cn.rdrive.rdrive_app.background.BackgroundScheduler
@@ -17,6 +19,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "cn.rdrive.rdrive_app/share_intent"
         private const val BACKGROUND_CHANNEL = "cn.rdrive.app/background_backup"
+        private const val DEVICE_STATE_CHANNEL = "cn.rdrive.app/device_state"
     }
 
     private val pendingSharedFiles = Collections.synchronizedList(mutableListOf<String>())
@@ -83,6 +86,15 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            DEVICE_STATE_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "read" -> result.success(readDeviceState())
+                else -> result.notImplemented()
+            }
+        }
         handleShareIntent(intent)
     }
 
@@ -98,6 +110,31 @@ class MainActivity : FlutterActivity() {
             pendingSharedFiles.clear()
             return files
         }
+    }
+
+    private fun readDeviceState(): Map<String, Any?> {
+        val battery = registerReceiver(
+            null,
+            IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+        )
+        val status = battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val charging =
+            plugged != 0 ||
+                status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+        val batteryLevel =
+            if (level >= 0 && scale > 0) {
+                ((level * 100 + scale / 2) / scale).coerceIn(0, 100)
+            } else {
+                null
+            }
+        return mapOf(
+            "charging" to charging,
+            "batteryLevel" to batteryLevel,
+        )
     }
 
     private fun handleShareIntent(intent: Intent?) {

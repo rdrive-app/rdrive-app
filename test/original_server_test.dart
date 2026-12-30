@@ -111,11 +111,6 @@ void main() {
       final cover = utf8.encode('cover-only');
       final motion = utf8.encode('motion-only');
       final imageNode = await uploadPartFile('live.HEIC', 'image/heic', cover);
-      final clipNode = await uploadPartFile(
-        'live.MOV',
-        'video/quicktime',
-        motion,
-      );
       final imageDigest = (
         sha: sha256.convert(cover).toString(),
         size: cover.length,
@@ -133,6 +128,12 @@ void main() {
       }
 
       expect(await checkPair(clipDigest), 'partial');
+      final clipNode = await uploadPartFile(
+        'live.MOV',
+        'video/quicktime',
+        motion,
+      );
+      expect(await checkPair(clipDigest), 'partial');
       await api.finalizeLivePhoto(
         imageNodeId: imageNode,
         motionNodeId: clipNode,
@@ -141,6 +142,14 @@ void main() {
       expect(await checkPair(original), 'mismatch');
       await api.trashNode(clipNode);
       expect(await checkPair(clipDigest), 'partial');
+      expect(await checkPair(clipDigest), 'partial');
+      await api.verificationRequest(
+        '/api/v1/trash/restore',
+        body: {
+          'ids': [clipNode],
+        },
+      );
+      expect(await checkPair(clipDigest), 'uploaded');
     },
     skip: binary == null,
   );

@@ -401,6 +401,7 @@ class TransferController extends ChangeNotifier {
       if (stop.reason == 'cancel') {
         await _cleanupAndRemove(task);
       } else if (stop.reason == 'detach') {
+        if (_tasks.contains(task)) await _persist(task);
         return;
       } else {
         _signals.remove(task.id);
@@ -417,6 +418,7 @@ class TransferController extends ChangeNotifier {
       if (signal == 'cancel') {
         await _cleanupAndRemove(task);
       } else if (signal == 'detach') {
+        if (_tasks.contains(task)) await _persist(task);
         return;
       } else {
         _signals.remove(task.id);
@@ -613,7 +615,6 @@ class TransferController extends ChangeNotifier {
         await handle.setPosition(offset);
         final bytes = await handle.read(length);
         await api.uploadPart(session.id, partNo, bytes);
-        _checkStop(task.id, generation);
         uploadedParts = partNo;
         task.uploadedParts = uploadedParts;
         task.transferredBytes = math.min(
@@ -627,6 +628,7 @@ class TransferController extends ChangeNotifier {
         task.updatedAt = _now();
         await _persist(task, generation: generation);
         _notify();
+        _checkStop(task.id, generation);
       }
     } finally {
       await handle.close();

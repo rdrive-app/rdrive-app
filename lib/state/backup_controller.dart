@@ -24,8 +24,74 @@ enum BackupGateStatus {
   waitingPermission,
   waitingWifi,
   waitingCharging,
+  waitingBattery,
   waitingWifiAndCharging,
   ready,
+}
+
+const automaticBackupMinimumBatteryLevel = 20;
+const _deviceStateChannel = MethodChannel('cn.rdrive.app/device_state');
+
+Future<({bool charging, int? batteryLevel})> readBackupDeviceState() async {
+  if (Platform.isAndroid) {
+    try {
+      final state = await _deviceStateChannel.invokeMapMethod<String, dynamic>(
+        'read',
+      );
+      if (state != null) {
+        return (
+          charging: state['charging'] == true,
+          batteryLevel: state['batteryLevel'] as int?,
+        );
+      }
+    } catch (_) {}
+  }
+  var charging = false;
+  int? batteryLevel;
+  try {
+    final state = await Battery().batteryState;
+    charging = state == BatteryState.charging || state == BatteryState.full;
+  } catch (_) {}
+  if (!charging) {
+    try {
+      batteryLevel = await Battery().batteryLevel;
+    } catch (_) {}
+  }
+  return (charging: charging, batteryLevel: batteryLevel);
+}
+
+BackupGate evaluateBackupResourceGate({
+  required bool wifiOnly,
+  required bool connectedToWifi,
+  required bool chargingOnly,
+  required bool charging,
+  required int? batteryLevel,
+}) {
+  final waitingWifi = wifiOnly && !connectedToWifi;
+  final waitingCharging = chargingOnly && !charging;
+  final lowBattery =
+      !charging &&
+      batteryLevel != null &&
+      batteryLevel < automaticBackupMinimumBatteryLevel;
+  if (waitingWifi && waitingCharging) {
+    return const BackupGate(
+      BackupGateStatus.waitingWifiAndCharging,
+      '等待连接 Wi-Fi 并接通电源',
+    );
+  }
+  if (waitingWifi) {
+    return BackupGate(
+      BackupGateStatus.waitingWifi,
+      lowBattery ? '等待连接 Wi-Fi，且电量低于 20%' : '等待连接 Wi-Fi',
+    );
+  }
+  if (waitingCharging) {
+    return const BackupGate(BackupGateStatus.waitingCharging, '等待接通电源');
+  }
+  if (lowBattery) {
+    return const BackupGate(BackupGateStatus.waitingBattery, '电量低于 20%');
+  }
+  return const BackupGate(BackupGateStatus.ready);
 }
 
 enum BackupFailureCategory {
@@ -442,7 +508,10 @@ class BackupController extends ChangeNotifier {
     });
   }
 
-  Future<BackupGate> checkGate({bool checkPermission = true}) async {
+  Future<BackupGate> checkGate({
+    bool checkPermission = true,
+    bool checkResourceConstraints = true,
+  }) async {
     if (!preferences.autoBackupEnabled) {
       return const BackupGate(BackupGateStatus.disabled);
     }
@@ -452,9 +521,11 @@ class BackupController extends ChangeNotifier {
         return const BackupGate(BackupGateStatus.waitingPermission, '等待相册访问权限');
       }
     }
+    if (!checkResourceConstraints) {
+      return const BackupGate(BackupGateStatus.ready);
+    }
 
     var waitingWifi = false;
-    var waitingCharging = false;
     if (preferences.wifiOnly) {
       try {
         final connectivity = await Connectivity().checkConnectivity();
@@ -463,29 +534,14 @@ class BackupController extends ChangeNotifier {
         waitingWifi = true;
       }
     }
-    if (preferences.chargingOnly) {
-      try {
-        final state = await Battery().batteryState;
-        waitingCharging =
-            state != BatteryState.charging && state != BatteryState.full;
-      } catch (_) {
-        waitingCharging = true;
-      }
-    }
-
-    if (waitingWifi && waitingCharging) {
-      return const BackupGate(
-        BackupGateStatus.waitingWifiAndCharging,
-        '等待连接 Wi-Fi 并接通电源',
-      );
-    }
-    if (waitingWifi) {
-      return const BackupGate(BackupGateStatus.waitingWifi, '等待连接 Wi-Fi');
-    }
-    if (waitingCharging) {
-      return const BackupGate(BackupGateStatus.waitingCharging, '等待接通电源');
-    }
-    return const BackupGate(BackupGateStatus.ready);
+    final deviceState = await readBackupDeviceState();
+    return evaluateBackupResourceGate(
+      wifiOnly: preferences.wifiOnly,
+      connectedToWifi: !waitingWifi,
+      chargingOnly: preferences.chargingOnly,
+      charging: deviceState.charging,
+      batteryLevel: deviceState.batteryLevel,
+    );
   }
 
   Future<void> maybeAutoBackup() async {
@@ -746,6 +802,8 @@ class BackupController extends ChangeNotifier {
     if (ids.isEmpty || !current()) return unreadable;
     final permission = await photos.currentPermission();
     if (!permission.hasAccess) return ids.toSet();
+    await photos.clearFileCache();
+    if (!current()) return unreadable;
     for (final id in ids) {
       unreadable.add(id);
       if (!current()) return unreadable;
@@ -754,13 +812,31 @@ class BackupController extends ChangeNotifier {
         if (asset == null) continue;
         final origin = await photos.originFiles(asset);
         if (origin == null || !current()) continue;
+        var contentChanged = false;
         if (asset.isLivePhoto || origin.motion != null) {
           pairedIds.add(id);
           if (origin.motion == null) continue;
-          await _fileFingerprint(id, 'motion', origin.motion!);
+          await _fileFingerprint(
+            id,
+            'motion',
+            origin.motion!,
+            forceRefresh: true,
+            onContentChanged: () => contentChanged = true,
+          );
         }
         if (!current()) return unreadable;
-        await _fileFingerprint(id, 'media', origin.image);
+        await _fileFingerprint(
+          id,
+          'media',
+          origin.image,
+          forceRefresh: true,
+          onContentChanged: () => contentChanged = true,
+        );
+        if (!current()) return unreadable;
+        if (contentChanged) {
+          await db.invalidatePhotoContent(id);
+          if (!current()) return unreadable;
+        }
         unreadable.remove(id);
       } on Exception {
         continue;
@@ -797,8 +873,8 @@ class BackupController extends ChangeNotifier {
     try {
       final key = await deviceKey?.call();
       if (!current()) return;
-      final bindings = await db.photoBackupBindings();
-      final refs = await db.readyBackupReferenceBindings();
+      var bindings = await db.photoBackupBindings();
+      var refs = await db.readyBackupReferenceBindings();
       final paired = {
         for (final ref in refs)
           if (ref.role == 'motion') ref.assetId,
@@ -816,6 +892,14 @@ class BackupController extends ChangeNotifier {
         if (ids.isNotEmpty) {
           unavailable.addAll(await _restoreFingerprints(ids, paired, current));
           if (!current()) return;
+          bindings = await db.photoBackupBindings();
+          refs = await db.readyBackupReferenceBindings();
+          paired
+            ..clear()
+            ..addAll([
+              for (final ref in refs)
+                if (ref.role == 'motion') ref.assetId,
+            ]);
           fingerprints = await db.originalFingerprints(scope);
         }
       }
@@ -1504,19 +1588,25 @@ class BackupController extends ChangeNotifier {
     String role,
     File file, {
     bool Function()? current,
+    bool forceRefresh = false,
+    void Function()? onContentChanged,
   }) async {
     if (current != null && !current()) throw const _AccountScopeChanged();
     final stat = await file.stat();
     final size = stat.size;
     final modified = stat.modified.millisecondsSinceEpoch;
     final cached = await db.mediaFingerprint(assetId: assetId, role: role);
-    if (cached != null &&
+    if (!forceRefresh &&
+        cached != null &&
         cached.sizeBytes == size &&
         cached.modifiedAt == modified) {
       return cached.sha256;
     }
     final digest = await sha256File(file);
     if (current != null && !current()) throw const _AccountScopeChanged();
+    if (cached != null && cached.sha256 != digest) {
+      onContentChanged?.call();
+    }
     await db.rememberMediaFingerprint(
       MediaFingerprintRecord(
         assetId: assetId,

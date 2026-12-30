@@ -360,6 +360,8 @@ class PhotoRepository {
 
   Future<void> openSystemSettings() => PhotoManager.openSetting();
 
+  Future<void> clearFileCache() => PhotoManager.clearFileCache();
+
   Future<Set<String>> backedUpIds() => db.photoBackedUpIds();
 
   Future<Set<String>> failedIds() => db.photoFailedIds();

@@ -69,7 +69,7 @@ object BackgroundScheduler {
     )
   }
 
-  fun enqueueMediaObserver(context: Context) {
+  fun enqueueMediaObserver(context: Context, append: Boolean = false) {
     val constraints = Constraints.Builder()
       .addContentUriTrigger(MediaStore.Images.Media.INTERNAL_CONTENT_URI, true)
       .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
@@ -83,7 +83,7 @@ object BackgroundScheduler {
       .build()
     WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
       MEDIA_OBSERVER_WORK_NAME,
-      ExistingWorkPolicy.REPLACE,
+      if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
       request,
     )
   }

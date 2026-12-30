@@ -156,7 +156,12 @@ class ApiClient {
     } catch (_) {
       throw const ApiException(0, 'network', '无法连接服务器，请检查服务器地址与网络');
     }
-    final text = await response.stream.bytesToString();
+    final text = await _readResponseBody(
+      response,
+      timeout: timeout,
+      timeoutMessage: '请求超时，请检查服务器地址与网络',
+      networkMessage: '无法连接服务器，请检查服务器地址与网络',
+    );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw _errorFrom(response.statusCode, text);
     }
@@ -190,6 +195,21 @@ class ApiClient {
           ? trimmed
           : '请求失败（HTTP $statusCode）',
     );
+  }
+
+  Future<String> _readResponseBody(
+    http.StreamedResponse response, {
+    required Duration timeout,
+    required String timeoutMessage,
+    required String networkMessage,
+  }) async {
+    try {
+      return await response.stream.bytesToString().timeout(timeout);
+    } on TimeoutException {
+      throw ApiException(0, 'timeout', timeoutMessage);
+    } catch (_) {
+      throw ApiException(0, 'network', networkMessage);
+    }
   }
 
   Map<String, dynamic> _map(dynamic value) {
@@ -256,7 +276,12 @@ class ApiClient {
     } catch (_) {
       throw const ApiException(0, 'network', '无法连接服务器，请检查服务器地址与网络');
     }
-    final text = await response.stream.bytesToString();
+    final text = await _readResponseBody(
+      response,
+      timeout: const Duration(seconds: 45),
+      timeoutMessage: '请求超时，请检查服务器地址与网络',
+      networkMessage: '无法连接服务器，请检查服务器地址与网络',
+    );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw _errorFrom(response.statusCode, text);
     }
@@ -736,7 +761,12 @@ class ApiClient {
     } catch (_) {
       throw const ApiException(0, 'network', '分片上传失败，请检查网络');
     }
-    final text = await response.stream.bytesToString();
+    final text = await _readResponseBody(
+      response,
+      timeout: const Duration(minutes: 3),
+      timeoutMessage: '分片上传超时',
+      networkMessage: '分片上传失败，请检查网络',
+    );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw _errorFrom(response.statusCode, text);
     }

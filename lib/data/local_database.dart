@@ -920,6 +920,37 @@ class LocalDatabase {
     await db.delete('original_checks');
   }
 
+  Future<void> invalidatePhotoContent(String assetId) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(
+        'backup_jobs',
+        where: 'asset_id = ?',
+        whereArgs: [assetId],
+      );
+      await txn.delete(
+        'backup_job_targets',
+        where: 'asset_id = ?',
+        whereArgs: [assetId],
+      );
+      await txn.delete(
+        'backup_references',
+        where: 'asset_id = ?',
+        whereArgs: [assetId],
+      );
+      await txn.delete(
+        'original_checks',
+        where: 'asset_id = ?',
+        whereArgs: [assetId],
+      );
+      await txn.delete(
+        'photo_backup_state',
+        where: 'asset_id = ?',
+        whereArgs: [assetId],
+      );
+    });
+  }
+
   Future<void> clearAccountData() async {
     final db = await database;
     await db.transaction((txn) async {

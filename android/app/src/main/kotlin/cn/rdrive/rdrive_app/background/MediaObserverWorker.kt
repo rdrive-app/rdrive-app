@@ -11,7 +11,7 @@ class MediaObserverWorker(
   override fun doWork(): Result {
     val ctx = applicationContext
     if (!BackgroundPreferences(ctx).enabled) return Result.success()
-    BackgroundScheduler.enqueueMediaObserver(ctx)
+    BackgroundScheduler.enqueueMediaObserver(ctx, append = true)
     if (triggeredContentUris.isNotEmpty() || triggeredContentAuthorities.isNotEmpty()) {
       android.util.Log.i("RDriveBackup", "Media change detected")
       BackgroundScheduler.enqueueBackupWorker(ctx)
