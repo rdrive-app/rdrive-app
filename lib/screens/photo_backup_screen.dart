@@ -15,7 +15,6 @@ import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
 import '../utils/local_media_grouping.dart';
-import '../utils/device_time_zone.dart';
 import '../utils/media_grouping.dart';
 import '../utils/media_timeline.dart';
 import '../services/system_share_service.dart';
@@ -23,8 +22,8 @@ import '../utils/local_originals.dart';
 import '../widgets/album_picker.dart';
 import '../widgets/rdrive_share_sheet.dart';
 import '../widgets/media_trash_sheet.dart';
-import '../widgets/date_locator_sheet.dart';
 import '../widgets/rdrive_live_badge.dart';
+import '../widgets/timeline_scrubber.dart';
 import '../widgets/rdrive_ui.dart';
 import 'local_media_viewer_screen.dart';
 import 'restore_screen.dart';
@@ -1029,6 +1028,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
               ? '本机 $_totalAssets 项'
               : '本机 ${localItems.length} 项 · 已备份 $localBackupCount 项'
         : '云端媒体 ${_cloudAssets.length} 项';
+    final scrubMarks = _timelineScrubMarks();
     return PopScope<Object?>(
       canPop: !widget.active || !_selecting,
       onPopInvokedWithResult: (didPop, result) {
@@ -1080,12 +1080,6 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                           ),
                         ),
                       ),
-                    ),
-                  if (_scope != _GalleryScope.local)
-                    RDriveIconButton(
-                      icon: PhosphorIconsRegular.calendarBlank,
-                      tooltip: '按日期定位',
-                      onPressed: backup.running ? null : _openDateLocator,
                     ),
                   RDriveIconButton(
                     icon: PhosphorIconsRegular.arrowClockwise,
@@ -1175,13 +1169,33 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
               ),
               const SizedBox(height: 6),
               Expanded(
-                child: Listener(
-                  onPointerDown: (event) =>
-                      _pointers[event.pointer] = event.position,
-                  onPointerMove: _moveAcrossGallery,
-                  onPointerUp: (event) => _finishGesture(event.pointer),
-                  onPointerCancel: (event) => _finishGesture(event.pointer),
-                  child: _buildContent(colors),
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: Listener(
+                        onPointerDown: (event) =>
+                            _pointers[event.pointer] = event.position,
+                        onPointerMove: _moveAcrossGallery,
+                        onPointerUp: (event) => _finishGesture(event.pointer),
+                        onPointerCancel: (event) =>
+                            _finishGesture(event.pointer),
+                        child: _buildContent(colors),
+                      ),
+                    ),
+                    if (!_selecting &&
+                        !_processingSelection &&
+                        scrubMarks.length > 1)
+                      Positioned(
+                        top: 0,
+                        bottom: 0,
+                        right: 0,
+                        width: 168,
+                        child: TimelineScrubber(
+                          controller: _scrollController,
+                          marks: scrubMarks,
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ],
@@ -1271,69 +1285,6 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     if (!mounted) return;
     setState(() {});
     _restoreAnchor(anchor, center: true);
-  }
-
-  Future<void> _openDateLocator() async {
-    try {
-      final timezone = await readDeviceTimeZone();
-      final results = await Future.wait([
-        _controller.media.timeline(kind: 'photo', timezone: timezone),
-        _controller.media.timeline(kind: 'video', timezone: timezone),
-      ]);
-      if (!mounted) return;
-      final buckets = mergeTimelineBuckets([
-        ...results[0].items,
-        ...results[1].items,
-      ]);
-      if (buckets.isEmpty) {
-        showRDriveToast(context, '没有可定位的云端媒体');
-        return;
-      }
-      final period = await showRDriveSheet<String>(
-        context,
-        (_) => DateLocatorSheet(buckets: buckets),
-      );
-      if (!mounted || period == null) return;
-      for (final bucket in buckets) {
-        if (bucket.period != period) continue;
-        await _jumpToMonth(bucket);
-        break;
-      }
-    } on ApiException catch (error) {
-      if (error.isUnauthorized) _controller.handleUnauthorized();
-      if (!mounted) return;
-      showRDriveToast(
-        context,
-        error.isNotFound || error.statusCode == 400
-            ? '当前服务端不支持日期定位'
-            : '读取日期失败：${error.message}',
-        error: true,
-      );
-    } catch (error) {
-      if (mounted) {
-        showRDriveToast(context, '读取日期失败：$error', error: true);
-      }
-    }
-  }
-
-  Future<void> _jumpToMonth(RDriveTimelineBucket bucket) async {
-    setState(() {
-      _selectedMonth = bucket.period;
-      _cloudRangeFrom = bucket.from;
-      _cloudRangeTo = bucket.to;
-      _filter = _MediaFilter.all;
-      _selecting = false;
-      _selected.clear();
-    });
-    final tasks = <Future<void>>[];
-    if (_scope != _GalleryScope.local) {
-      tasks.add(_loadCloud(force: true, preserveAnchor: false));
-    }
-    if (_scope != _GalleryScope.cloud && (_permission?.hasAccess ?? false)) {
-      tasks.add(_loadLocalWindow(bucket.from, bucket.to));
-    }
-    await Future.wait(tasks);
-    _scrollToTimelineTop();
   }
 
   Future<void> _clearMonthSelection() async {
@@ -1443,6 +1394,89 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
       _MediaFilter.videos => '仅视频',
       _MediaFilter.live => '仅实况',
     };
+  }
+
+  List<TimelineScrubMark> _timelineScrubMarks() {
+    if (_selecting || _processingSelection) return const [];
+    return switch (_scope) {
+      _GalleryScope.all => _scrubMarksFor(
+        _filteredTimelineItems(),
+        (item) => item.sortDate ?? DateTime.fromMillisecondsSinceEpoch(0),
+        (item) => item.cloud?.aspectRatio ?? _localRatio(item.local),
+      ),
+      _GalleryScope.cloud => _scrubMarksFor(
+        _filteredCloudAssets(),
+        (item) => item.displayDate ?? DateTime.fromMillisecondsSinceEpoch(0),
+        (item) => item.aspectRatio ?? 1,
+      ),
+      _GalleryScope.local =>
+        (_permission?.hasAccess ?? false)
+            ? _scrubMarksFor(
+                _filteredLocalItems(),
+                (item) => item.primary.createDateTime,
+                _localRatio,
+              )
+            : const [],
+    };
+  }
+
+  List<TimelineScrubMark> _scrubMarksFor<T>(
+    List<T> items,
+    DateTime Function(T) dateOf,
+    double Function(T) aspectOf,
+  ) {
+    final groups = <String, List<T>>{};
+    for (final item in items) {
+      groups.putIfAbsent(_dayKey(dateOf(item)), () => []).add(item);
+    }
+    final dated = [
+      for (final entry in groups.entries)
+        (date: dateOf(entry.value.first), items: entry.value),
+    ]..sort((left, right) => right.date.compareTo(left.date));
+    var offset = 0.0;
+    final marks = <TimelineScrubMark>[];
+    for (final group in dated) {
+      final extent = _scrubGroupExtent(group.items, aspectOf);
+      marks.add(
+        TimelineScrubMark(
+          date: group.date,
+          label: _dayLabel(group.date),
+          count: group.items.length,
+          weight: extent,
+          offset: offset,
+        ),
+      );
+      offset += extent;
+    }
+    return marks;
+  }
+
+  double _scrubGroupExtent<T>(List<T> items, double Function(T) aspectOf) {
+    const gap = 3.0;
+    const headingExtent = 31.0;
+    final width = math.max(1.0, MediaQuery.sizeOf(context).width - 32);
+    final mode = _controller.mediaGridDensity;
+    final columns = mode == MediaGridDensity.compact ? 5 : 3;
+    final proportional = mode == MediaGridDensity.proportional;
+    final target = (width - gap * (columns - 1)) / columns;
+    var start = 0;
+    var sum = 0.0;
+    var occupied = 0.0;
+    double ratio(T item) =>
+        proportional ? aspectOf(item).clamp(0.35, 3.2).toDouble() : 1.0;
+    for (var index = 0; index < items.length; index++) {
+      sum += ratio(items[index]);
+      final count = index - start + 1;
+      final available = math.max(1.0, width - gap * (count - 1));
+      if (index + 1 < items.length &&
+          (proportional ? sum * target < available : count < columns)) {
+        continue;
+      }
+      occupied += math.min(target, available / sum) + gap;
+      start = index + 1;
+      sum = 0;
+    }
+    return headingExtent + occupied;
   }
 
   Widget _buildContent(RDriveColors colors) {

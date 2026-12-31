@@ -745,6 +745,9 @@ class RDriveTopBar extends StatelessWidget {
     return Padding(
       padding: padding,
       child: Row(
+        crossAxisAlignment: subtitle == null
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
         children: [
           if (leading != null) ...[leading!, const SizedBox(width: 8)],
           Expanded(
@@ -778,7 +781,19 @@ class RDriveTopBar extends StatelessWidget {
               ],
             ),
           ),
-          for (final action in actions) ...[const SizedBox(width: 4), action],
+          if (actions.isNotEmpty)
+            SizedBox(
+              height: 38,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final action in actions) ...[
+                    const SizedBox(width: 4),
+                    action,
+                  ],
+                ],
+              ),
+            ),
         ],
       ),
     );
