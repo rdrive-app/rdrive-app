@@ -1,38 +1,63 @@
 <p align="center">
-  <img src="assets/images/rdrive_logo.png" alt="rdrive logo" width="112">
+  <img src="assets/images/rdrive_logo.png" alt="RDrive" width="112">
 </p>
 
 <h1 align="center">RDrive App</h1>
 
-<p align="center">RDrive 的 Flutter 移动客户端，支持文件管理、相册备份、断点传输与离线预览。</p>
-
 <p align="center">
-  <a href="https://flutter.dev/"><img src="https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter&logoColor=white" alt="Flutter"></a>
-  <a href="https://dart.dev/"><img src="https://img.shields.io/badge/Dart-3.14%2B-0175C2?logo=dart&logoColor=white" alt="Dart"></a>
-  <a href="https://flutter.dev/multi-platform"><img src="https://img.shields.io/badge/platform-Android%20%7C%20iOS-3DDC84" alt="Platform"></a>
-  <a href="./pubspec.yaml"><img src="https://img.shields.io/badge/version-0.2.0-blue" alt="Version"></a>
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License"></a>
+  <strong>English</strong> · <a href="README_zh.md">简体中文</a>
 </p>
 
-RDrive App 是 [rdrive](https://github.com/ThinkerWen/rdrive) 的 Flutter 移动客户端，面向 Android 与 iOS。应用通过 HTTP API 连接 rdrive 服务端，提供文件浏览、相册备份、分片传输、离线缓存与媒体预览能力。
+<p align="center">
+  The Android-first Flutter client for RDrive: gallery backup, transfers, and media management.
+</p>
 
-[App 设计与迭代计划](docs/app-design-roadmap.md) · [版本路线图](docs/app-design-roadmap.md#roadmap) · [验收场景](docs/app-design-roadmap.md#acceptance)
+<p align="center">
+  <a href="https://github.com/ThinkerWen/rdrive-app/actions/workflows/ci.yml"><img src="https://github.com/ThinkerWen/rdrive-app/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/ThinkerWen/rdrive-app/releases"><img src="https://img.shields.io/github/v/release/ThinkerWen/rdrive-app?display_name=tag&sort=semver" alt="Release"></a>
+  <a href="https://flutter.dev/"><img src="https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white" alt="Flutter"></a>
+  <a href="https://github.com/ThinkerWen/rdrive-app/blob/main/pubspec.yaml"><img src="https://img.shields.io/badge/Dart-3.14-0175C2?logo=dart&logoColor=white" alt="Dart"></a>
+  <a href="https://github.com/ThinkerWen/rdrive"><img src="https://img.shields.io/badge/server-RDrive-6D28D9" alt="RDrive server"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License"></a>
+</p>
 
-## 功能特性
+RDrive App is the Flutter mobile client for [RDrive](https://github.com/ThinkerWen/rdrive), built for Android first. It connects to your own RDrive server and shares its accounts, quotas, content deduplication, media metadata, private vault, and sharing APIs. The app focuses on automatic gallery backup and media management; server administration stays in the RDrive web UI.
 
-- **相册**：本机与云端媒体时间线、状态 / 类型筛选、日期分组、分页加载、多选上传 / 下载；支持实况照片、图片 / 视频元数据与内嵌地图。
-- **发现**：关键词搜索（文件名、相机、创作者等）、时间与位置筛选、Memories、媒体地图聚类、RAW+JPEG / 连拍 Stacks 与重复媒体管理。
-- **我的空间**：文件浏览、搜索、上传、下载、离线保存、列表 / 网格视图、分享、私密空间与外部 App 分享上传。
-- **传输**：手动上传 / 下载任务队列与离线缓存分段，支持分片续传、暂停 / 继续 / 取消、冲突处理（保留两者 / 覆盖 / 取消）、内容去重与断点下载。
-- **同步中心与相册备份**：自动备份任务与手动传输隔离，支持全部媒体或指定相册、云端文件夹 / 私密空间、SHA-256 指纹缓存、Live Photo 归组、失败退避与云端缺失检测。
-- **后台与网络路由**：Android 原生 WorkManager（周期检查、MediaStore 变化监听、重启恢复、独立 Flutter Engine 与 dataSync 前台服务）、iOS BGAppRefresh / BGProcessing；支持公网 / 内网双端点、受信任 Wi-Fi 与独立设备同步凭据。
-- **媒体预览**：支持图片、实况照片、视频、音频、Markdown、代码与文本的在线 / 离线预览。
-- **账户与设置**：登录与首次初始化管理员、Bearer Token 安全存储、401 自动登出、头像裁剪上传、明暗主题、服务器 / 同步配置与缩略图缓存管理。
-- **界面与交互**：沿用 rdrive Web 的视觉风格，基于自建控件层、Geist 字体与 Phosphor 图标，适配明暗主题。
+> Server project: [ThinkerWen/rdrive](https://github.com/ThinkerWen/rdrive)
 
-## 快速开始
+## Features
 
-环境要求：Flutter（Dart `^3.14.0`）；Android 需要 Android SDK，iOS 需要 Xcode 与 CocoaPods；同时需要一个可访问的 rdrive 服务端。
+| Area | Capabilities |
+| --- | --- |
+| Photos | Local and cloud media timelines, backup-status and media-type filters, date groups, pagination, multi-select upload/download, Live Photos, image/video metadata, and an embedded map |
+| Discover | Search by file name, camera, or creator; time and location filters; Memories; clustered media map; RAW+JPEG and burst stacks; duplicate media management |
+| My Space | Directory browsing, search, folders, uploads, downloads, offline saving, list and grid layouts, sharing, trash, file versions, private vault, and share-in uploads from other apps |
+| Transfers | Manual upload/download queue, resumable chunks, pause/resume/cancel, conflict policies (keep both, overwrite, cancel), content deduplication, resumable downloads, and offline cache |
+| Sync and backup | Gallery backup isolated from manual transfers; all media or selected albums; cloud folder or vault destination; SHA-256 fingerprint cache; Live Photo grouping; failure backoff; cloud-missing detection |
+| Background and network | Android WorkManager periodic checks, MediaStore change observation, reboot recovery, a dedicated Flutter engine, and a `dataSync` foreground service; public/LAN dual endpoints with trusted Wi-Fi switching and per-device sync credentials |
+| Preview | Pinch-zoom images, Live Photos, video and audio playback, Markdown, syntax-highlighted code, plain text and CSV, online and offline from cache |
+| Account and settings | Login, Bearer tokens in secure storage, automatic sign-out on 401, cropped avatar upload, light/dark themes, English/Simplified Chinese, server and sync settings, cache management, and background-activity guidance |
+| Design | Follows the RDrive web look with a custom widget layer, Geist typography, and Phosphor icons |
+
+## Download
+
+Android arm64 builds are published to [GitHub Releases](https://github.com/ThinkerWen/rdrive-app/releases). Pushing a `v*` tag runs the release workflow, which verifies the project, builds a release APK, and attaches it to the release:
+
+| Platform | Release asset |
+| --- | --- |
+| Android arm64 | `rdrive-vX.Y.Z-android-arm64.apk` |
+
+Install it with `adb install -r rdrive-vX.Y.Z-android-arm64.apk`, or copy the APK to the device.
+
+## Quick Start
+
+Requirements:
+
+- Flutter 3.50+ with Dart `^3.14.0`
+- Android SDK and JDK 17 for Android builds
+- A running RDrive server ([ThinkerWen/rdrive](https://github.com/ThinkerWen/rdrive))
+
+Create the administrator account in the RDrive web UI first; the app signs in with that account and does not initialize the server itself.
 
 ```bash
 git clone https://github.com/ThinkerWen/rdrive-app.git
@@ -41,40 +66,41 @@ flutter pub get
 flutter run
 ```
 
-首次连接时填写 rdrive 服务地址；如果服务端尚未初始化，可以在登录页完成所有者初始化。
+## Connect to RDrive
 
-## 配置
+The default server address is `http://127.0.0.1:2778`.
 
-默认服务器地址为 `http://127.0.0.1:2778`。
+- **Android emulator**: use `http://10.0.2.2:2778` to reach a server on the host machine.
+- **Physical device**: use the computer's LAN address, such as `http://192.168.1.20:2778`.
+- **Authentication**: the app uses `Authorization: Bearer <token>`. Tokens are kept in system secure storage (Keystore / Keychain); a 401 clears the session and returns to the login screen.
+- **Network routing**: Settings → Network configures public and LAN endpoints, trusted Wi-Fi auto-switching, and stable instance identity validation.
+- **Language**: switch between Simplified Chinese and English in Settings → Language.
 
-- **模拟器**：Android 模拟器访问宿主机服务使用 `http://10.0.2.2:2778`；iOS 模拟器使用 `http://127.0.0.1:2778`。
-- **真机**：填写电脑的局域网地址，例如 `http://192.168.1.20:2778`。
-- **认证**：使用 `Authorization: Bearer <token>`，Token 保存在系统安全存储（Keychain / Keystore）；所有请求遇到 401 会自动清理会话并回到登录页。
-- **网络路由**：设置页可配置公网 / 内网双端点、受信任 Wi-Fi 与稳定实例标识校验。
+## Preview Capabilities
 
-## 预览能力
-
-| 类型 | 在线 | 离线 | 说明 |
+| Type | Online | Offline | Notes |
 | --- | --- | --- | --- |
-| 图片 | ✓ | ✓ | 双指缩放；HEIC/HEIF/TIFF/BMP 优先请求服务端 `preview_web` 衍生图，失败回退原图 |
-| 实况照片 | ✓ | 仅静态图 | Apple Live Photo 与 Android Motion Photo 合并为单个资产展示；点击或长按播放 `motion_preview` 动态片段，支持静音切换，播完自动回到静态封面 |
-| 视频 | ✓ | ✓ | 自定义播放条、拖动进度；请求携带 Bearer Header |
-| 音频 | ✓ | ✓ | 卡片式播放器，播放 / 暂停、进度拖动 |
-| Markdown | ✓ | ✓ | 标题、列表、引用、表格等块级渲染；围栏代码块带语法高亮 |
-| 代码 | ✓ | ✓ | 按扩展名选择语言，跟随明暗主题高亮，可横向滚动、可选择 |
-| 纯文本 / CSV | ✓ | ✓ | 等宽字体、可选择、横向滚动 |
-| PDF / Office / 压缩包等 | — | 仅缓存 | 提示离线保存后使用其他应用打开 |
+| Images | ✓ | ✓ | Pinch zoom; HEIC/HEIF/TIFF/BMP prefer the server `preview_web` derivative and fall back to the original |
+| Live Photos | ✓ | Static cover only | Apple Live Photo and Android Motion Photo are merged into one asset; tap or long-press plays the `motion_preview` clip with a mute toggle and returns to the cover when finished |
+| Video | ✓ | ✓ | Custom controls with seek; requests carry the Bearer header |
+| Audio | ✓ | ✓ | Card player with play/pause and seek |
+| Markdown | ✓ | ✓ | Headings, lists, quotes, and tables; fenced code blocks with syntax highlighting |
+| Code | ✓ | ✓ | Language selected by extension, highlighted for light/dark themes, horizontally scrollable and selectable |
+| Plain text / CSV | ✓ | ✓ | Monospace, selectable, horizontally scrollable |
+| PDF / Office / archives | — | Cache only | Save offline, then open with another app |
 
-## 相册备份
+## Gallery Backup
 
-- 进入「相册备份」后才检测 / 申请相册权限，不在启动时弹权限框；支持 iOS 受限访问（显示“管理”入口）。
-- 首次备份自动在根目录创建或复用 `手机相册` 文件夹，也可以选择专属空间或同名文件夹。
-- 使用 `originFile` 获取原始素材，以原始文件名上传（MIME 自动推断，内容 SHA-256 由服务端去重）。
-- iOS Live Photo 通过 `originFileWithSubtype` 同时备份配对 MOV，并保持与照片主文件同基名；服务端媒体层配对后只展示一条实况照片。
-- `photo_backup_state` 记录 `asset_id → node_id → backed_up`，已备份素材显示绿色对勾并跳过重复选择；“全部备份”会分页读完整个相册。
-- 可切换是否包含视频、选择同步相册范围；备份期间可切到「传输」查看实时进度。
+- Gallery permissions are requested only when gallery backup is opened or enabled, not on startup.
+- Backups use `originFile` to read originals with their original file names; MIME types are inferred and the server deduplicates content by SHA-256.
+- Live Photos keep their paired motion part attached; the server groups them into a single item so the timeline shows one asset instead of separate photo and MOV entries.
+- `photo_backup_state` tracks `asset_id → node_id → backed_up`; already backed-up assets show a green check and are skipped. "Back up all" pages through the whole library.
+- Backup rules cover photos, videos, Wi-Fi only, charging only, album scope, and the cloud destination (a sync folder or the vault); progress appears in Transfers.
+- On Android, WorkManager runs periodic checks roughly hourly, reacts to MediaStore changes about 30 seconds after they happen, recovers after reboot, and uses a `dataSync` foreground service. OEM battery policies can still delay background work; Settings → Background activity provides per-vendor guidance.
 
-## 开发与测试
+## Development and Release
+
+Run these checks before committing; CI runs `flutter analyze` and `flutter test` on pushes to `main` and on pull requests:
 
 ```bash
 flutter pub get
@@ -83,63 +109,73 @@ flutter test
 flutter build apk --debug
 ```
 
-Android 模拟器访问宿主机上的 rdrive 服务时，服务器地址使用 `http://10.0.2.2:2778`；真机使用电脑的局域网地址。iOS 构建需要完整的 Xcode 与 CocoaPods 环境。
+Pushing a `v*` tag runs the release workflow, which reuses CI, builds the arm64 release APK with:
 
-## 项目结构
+```bash
+flutter build apk --release --split-per-abi --target-platform android-arm64
+```
+
+and attaches it to the GitHub Release. Dispatching the workflow on a branch builds the same APK as a workflow artifact without creating a release.
+
+Release builds use debug signing by default. For production builds or in-place upgrades, add these repository secrets so every release is signed with the same key:
+
+| Secret | Purpose |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded JKS or PKCS12 keystore |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | Release key alias |
+| `ANDROID_KEY_PASSWORD` | Release key password |
+
+The workflow writes the keystore to `android/app/rdrive-release.jks` and its settings to `android/key.properties`; both are ignored by Git. For local release builds, create `android/key.properties` yourself with `storePassword`, `keyPassword`, `keyAlias`, and `storeFile` (relative to `android/app/`).
+
+## Project Structure
 
 ```text
 .
 ├── lib/
-│   ├── main.dart / app.dart   # 入口与根组件
-│   ├── data/                  # API、模型、认证、端点配置、SQLite 缓存与仓储
-│   ├── state/                 # 应用、传输与备份控制器
-│   ├── screens/               # 登录、相册、发现、文件、传输、同步、私密空间与设置页面
-│   ├── services/              # 后台备份、网络路由、媒体缓存 / 元数据、下载与分享
-│   ├── theme/                 # 设计令牌、主题与图标
-│   ├── utils/                 # 格式化与媒体分组
-│   └── widgets/               # 通用控件与媒体展示组件
-├── assets/
-│   ├── fonts/                 # Geist 与 Phosphor 字体及许可
-│   └── images/rdrive_logo.png
-├── android/
-├── ios/
-├── test/
+│   ├── main.dart / app.dart   # Entry point and root widget
+│   ├── data/                  # API client, models, auth, endpoint profiles, SQLite cache and repositories
+│   ├── l10n/                  # English and Simplified Chinese strings
+│   ├── state/                 # App, transfer, and backup controllers
+│   ├── screens/               # Login, Photos, Discover, My Space, Transfers, sync, vault, and settings
+│   ├── services/              # Background backup, network routing, media cache/metadata, downloads, sharing
+│   ├── theme/                 # Design tokens, themes, icons
+│   ├── utils/                 # Formatting and media grouping
+│   └── widgets/               # Shared controls and media widgets
+├── assets/                    # Geist and Phosphor fonts, app logo
+├── android/                   # Android project (primary release target)
+├── ios/                       # iOS project (not part of the current release process)
+├── test/                      # Unit and widget tests
 ├── pubspec.yaml
-├── LICENSE
-└── README.md
+└── LICENSE
 ```
 
-## API 文档
+## API
 
-完整的 HTTP 接口定义见 [rdrive OpenAPI](https://github.com/ThinkerWen/rdrive/blob/main/docs/openapi.yaml)。应用使用的主要接口如下：
+The app uses the same HTTP API as the RDrive web client. All endpoints are served under `/api/v1`; see the [OpenAPI specification](https://github.com/ThinkerWen/rdrive/blob/main/docs/openapi.yaml) for schemas and error envelopes.
 
-| 能力 | 接口 |
+| Area | Endpoints |
 | --- | --- |
-| 登录 / 初始化 / 登出 / 当前用户 | `POST /api/v1/auth/login`、`/auth/initialize`、`/auth/logout`、`GET /auth/me` |
-| 目录与搜索 | `GET /api/v1/nodes?parent_id=`、`GET /api/v1/nodes?q=` |
-| 新建文件夹 / 重命名 / 移入回收站 | `POST /api/v1/nodes/folders`、`PATCH /api/v1/nodes/{id}`、`DELETE /api/v1/nodes/{id}` |
-| 分片上传 | `POST /api/v1/uploads` → `PUT /uploads/{id}/parts/{n}` → `POST /uploads/{id}/check` → `POST /uploads/{id}/complete?policy=` |
-| 取消上传 | `DELETE /api/v1/uploads/{id}` |
-| 内容读取 / 下载 | `GET /api/v1/nodes/{id}/content`（支持 `Range`）与 `/derivatives/{profile}` |
+| Authentication | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` |
+| Files | `GET /nodes?parent_id=`, `GET /nodes/search`, `POST /nodes/folders`, `PATCH /nodes/{id}`, `DELETE /nodes/{id}` |
+| Chunked uploads | `POST /uploads` → `PUT /uploads/{id}/parts/{part_no}` → `POST /uploads/{id}/check` → `POST /uploads/{id}/complete?policy=`; `DELETE /uploads/{id}` |
+| Content | `GET /nodes/{id}/content` (Range supported), `GET /nodes/{id}/derivatives/{profile}` |
 
-## 说明
+## Notes and Limitations
 
-- 仅支持单账号 + 单服务器绑定。
-- 上传源文件引用本地路径；系统清理缓存或素材被删除后任务会失败并提示重新选择。
-- 后台相册同步已接入 Android；手动传输任务在 App 被系统挂起时暂停并在下次打开后续传，iOS 后台上传尚未接入 Background URLSession。
-- Android 后台同步受系统调度约束：周期任务约每小时检查一次，相册变化约 30 秒后触发；系统省电策略或厂商后台限制可能延迟执行。
-- CSV 目前按等宽纯文本预览；HEIC 原图在 Android 端依赖服务端衍生图，实况动态离线时只保留静态封面。
+- Android is the primary target. The iOS project remains in the repository but is not built or published by the current workflows.
+- Each installation binds to one account and one server.
+- Background scheduling is controlled by Android: periodic checks run roughly hourly, gallery changes trigger about 30 seconds later, and aggressive OEM battery policies can delay backup. Manual transfers pause when the app is suspended and resume the next time it is opened.
+- The app does not manage image hosting or server administration; use the RDrive web UI for those.
+- CSV is previewed as monospace plain text; HEIC originals on Android rely on server derivatives; offline Live Photos keep only the static cover.
 
-## 参与贡献
+## Contributing and License
 
-欢迎提交 Issue 与 Pull Request。提交前请确保以下检查通过：
+Issues and pull requests are welcome. Make sure the following checks pass before submitting:
 
 ```bash
 flutter analyze
 flutter test
 ```
 
-## 许可证
-
-本项目采用 [AGPL-3.0](LICENSE) 许可证开源。
-
+This project is licensed under [AGPL-3.0](LICENSE).
