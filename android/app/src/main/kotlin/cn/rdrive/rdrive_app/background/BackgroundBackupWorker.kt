@@ -9,7 +9,6 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.util.Log
 import androidx.concurrent.futures.ResolvableFuture
 import androidx.core.app.NotificationCompat
@@ -58,32 +57,26 @@ class BackgroundBackupWorker(
 
     createNotificationChannel()
     val notification = buildNotification()
-    var promoted = false
-    if (isIgnoringBatteryOptimizations()) {
-      try {
-        val info =
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(
-              NOTIFICATION_ID,
-              notification,
-              ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-          } else {
-            ForegroundInfo(NOTIFICATION_ID, notification)
-          }
-        foregroundFuture = setForegroundAsync(info)
-        promoted = true
-      } catch (error: Throwable) {
-        Log.w(TAG, "Foreground promotion unavailable", error)
-      }
+    try {
+      val info =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          ForegroundInfo(
+            NOTIFICATION_ID,
+            notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+          )
+        } else {
+          ForegroundInfo(NOTIFICATION_ID, notification)
+        }
+      foregroundFuture = setForegroundAsync(info)
+    } catch (error: Throwable) {
+      Log.w(TAG, "Foreground promotion unavailable", error)
     }
-    if (!promoted) {
-      try {
-        notificationManager.notify(NOTIFICATION_ID, notification)
-      } catch (error: Throwable) {
-        Log.w(TAG, "Unable to show background notification", error)
-        // Notifications are optional; syncing should continue regardless.
-      }
+    try {
+      notificationManager.notify(NOTIFICATION_ID, notification)
+    } catch (error: Throwable) {
+      Log.w(TAG, "Unable to show background notification", error)
+      // Notifications are optional; syncing should continue regardless.
     }
 
     mainHandler.post { startFlutterEngine() }
@@ -168,12 +161,6 @@ class BackgroundBackupWorker(
     super.onStopped()
     Log.i(TAG, "Background backup worker stopped")
     complete(Result.failure())
-  }
-
-  private fun isIgnoringBatteryOptimizations(): Boolean {
-    val powerManager = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-      ?: return false
-    return powerManager.isIgnoringBatteryOptimizations(ctx.packageName)
   }
 
   private fun hasMediaPermission(): Boolean {

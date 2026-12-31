@@ -463,7 +463,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   value: prefs.autoBackupEnabled,
                                   onChanged: (value) => unawaited(
                                     _updateBackup(
-                                      prefs.copyWith(autoBackupEnabled: value),
+                                      prefs.copyWith(
+                                        autoBackupEnabled: value,
+                                        includePhotos:
+                                            value &&
+                                                !prefs.includePhotos &&
+                                                !prefs.includeVideos
+                                            ? true
+                                            : null,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -474,7 +482,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   value: prefs.includePhotos,
                                   onChanged: (value) => unawaited(
                                     _updateBackup(
-                                      prefs.copyWith(includePhotos: value),
+                                      prefs.copyWith(
+                                        includePhotos: value,
+                                        autoBackupEnabled:
+                                            !value && !prefs.includeVideos
+                                            ? false
+                                            : null,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -485,7 +499,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   value: prefs.includeVideos,
                                   onChanged: (value) => unawaited(
                                     _updateBackup(
-                                      prefs.copyWith(includeVideos: value),
+                                      prefs.copyWith(
+                                        includeVideos: value,
+                                        autoBackupEnabled:
+                                            !value && !prefs.includePhotos
+                                            ? false
+                                            : null,
+                                      ),
                                     ),
                                   ),
                                 ),

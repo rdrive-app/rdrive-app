@@ -374,6 +374,7 @@ class BackupController extends ChangeNotifier {
   }
 
   Future<void> updatePreferences(BackupPreferences value) async {
+    value = sanitizeBackupPreferences(value);
     preferences = value;
     notifyListeners();
     await preferencesStore.save(value);

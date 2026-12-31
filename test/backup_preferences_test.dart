@@ -48,4 +48,25 @@ void main() {
     expect(restored.dedicatedFolderName, '手机备份');
     expect(restored.deviceFolderName, 'Pixel 9');
   });
+
+  test('automatic backup cannot run without a media type', () {
+    const invalid = BackupPreferences(
+      autoBackupEnabled: true,
+      includePhotos: false,
+      includeVideos: false,
+    );
+
+    final sanitized = sanitizeBackupPreferences(invalid);
+
+    expect(sanitized.autoBackupEnabled, isFalse);
+    expect(sanitized.includePhotos, isFalse);
+    expect(sanitized.includeVideos, isFalse);
+
+    const videoOnly = BackupPreferences(
+      autoBackupEnabled: true,
+      includePhotos: false,
+      includeVideos: true,
+    );
+    expect(sanitizeBackupPreferences(videoOnly).autoBackupEnabled, isTrue);
+  });
 }

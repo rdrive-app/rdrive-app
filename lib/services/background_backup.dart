@@ -52,7 +52,8 @@ Future<bool> _runBackgroundBackup() async {
     );
     _debugLog(
       'RDrive background backup completed: ok=${result.succeeded} '
-      'failed=${result.failed} skipped=${result.skipped}',
+      'failed=${result.failed} skipped=${result.skipped} '
+      'message=${result.message ?? ''}',
     );
     final nextRetryAt = await controller.db.nextBackupJobRetryAt();
     if (nextRetryAt == null) return false;

@@ -56,6 +56,13 @@ class BackupPreferences {
   }
 }
 
+BackupPreferences sanitizeBackupPreferences(BackupPreferences value) {
+  if (value.autoBackupEnabled && !value.includePhotos && !value.includeVideos) {
+    return value.copyWith(autoBackupEnabled: false);
+  }
+  return value;
+}
+
 class BackupPreferencesStore {
   static const _autoKey = 'rdrive_backup_auto';
   static const _pausedKey = 'rdrive_backup_paused';
