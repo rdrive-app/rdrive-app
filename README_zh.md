@@ -13,17 +13,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ThinkerWen/rdrive-app/actions/workflows/ci.yml"><img src="https://github.com/ThinkerWen/rdrive-app/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/ThinkerWen/rdrive-app/releases"><img src="https://img.shields.io/github/v/release/ThinkerWen/rdrive-app?display_name=tag&sort=semver" alt="Release"></a>
+  <a href="https://github.com/rdrive-app/rdrive-app/actions/workflows/ci.yml"><img src="https://github.com/rdrive-app/rdrive-app/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/rdrive-app/rdrive-app/releases"><img src="https://img.shields.io/github/v/release/rdrive-app/rdrive-app?display_name=tag&sort=semver" alt="Release"></a>
   <a href="https://flutter.dev/"><img src="https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white" alt="Flutter"></a>
-  <a href="https://github.com/ThinkerWen/rdrive-app/blob/main/pubspec.yaml"><img src="https://img.shields.io/badge/Dart-3.14-0175C2?logo=dart&logoColor=white" alt="Dart"></a>
-  <a href="https://github.com/ThinkerWen/rdrive"><img src="https://img.shields.io/badge/server-RDrive-6D28D9" alt="RDrive server"></a>
+  <a href="https://github.com/rdrive-app/rdrive-app/blob/main/pubspec.yaml"><img src="https://img.shields.io/badge/Dart-3.14-0175C2?logo=dart&logoColor=white" alt="Dart"></a>
+  <a href="https://github.com/rdrive-app/rdrive"><img src="https://img.shields.io/badge/server-RDrive-6D28D9" alt="RDrive server"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License"></a>
 </p>
 
-RDrive App 是 [RDrive](https://github.com/ThinkerWen/rdrive) 的 Flutter 移动客户端，以 Android 为主。它连接你自己部署的 RDrive 服务端，共用账号、配额、内容去重、媒体元数据、私密空间和分享接口。App 专注于相册自动备份与媒体管理，服务端管理仍由 RDrive Web 后台完成。
+RDrive App 是 [RDrive](https://github.com/rdrive-app/rdrive) 的 Flutter 移动客户端，以 Android 为主。它连接你自己部署的 RDrive 服务端，共用账号、配额、内容去重、媒体元数据、私密空间和分享接口。App 专注于相册自动备份与媒体管理，服务端管理仍由 RDrive Web 后台完成。
 
-> 服务端项目：[ThinkerWen/rdrive](https://github.com/ThinkerWen/rdrive)
+> 服务端项目：[rdrive-app/rdrive](https://github.com/rdrive-app/rdrive)
 
 ## 功能特性
 
@@ -41,7 +41,7 @@ RDrive App 是 [RDrive](https://github.com/ThinkerWen/rdrive) 的 Flutter 移动
 
 ## 下载
 
-Android arm64 安装包发布在 [GitHub Releases](https://github.com/ThinkerWen/rdrive-app/releases)。推送 `v*` 标签会触发发布工作流，先验证项目，再构建 release APK 并附加到 Release：
+Android arm64 安装包发布在 [GitHub Releases](https://github.com/rdrive-app/rdrive-app/releases)。推送 `v*` 标签会触发发布工作流，先验证项目，再构建 release APK 并附加到 Release：
 
 | 平台 | 发布资源 |
 | --- | --- |
@@ -55,12 +55,12 @@ Android arm64 安装包发布在 [GitHub Releases](https://github.com/ThinkerWen
 
 - Flutter 3.50+，Dart `^3.14.0`
 - Android SDK 与 JDK 17
-- 一个正在运行的 RDrive 服务端（[ThinkerWen/rdrive](https://github.com/ThinkerWen/rdrive)）
+- 一个正在运行的 RDrive 服务端（[rdrive-app/rdrive](https://github.com/rdrive-app/rdrive)）
 
 请先在 RDrive Web 后台创建管理员账号；App 使用该账号登录，不负责初始化服务端。
 
 ```bash
-git clone https://github.com/ThinkerWen/rdrive-app.git
+git clone https://github.com/rdrive-app/rdrive-app.git
 cd rdrive-app
 flutter pub get
 flutter run
@@ -152,7 +152,7 @@ Release 构建默认使用 debug 签名。如需正式发布或支持覆盖升�
 
 ## API
 
-App 与 RDrive Web 客户端使用同一套 HTTP API。所有接口位于 `/api/v1` 下，完整的数据结构与错误包络见 [OpenAPI 规范](https://github.com/ThinkerWen/rdrive/blob/main/docs/openapi.yaml)。
+App 与 RDrive Web 客户端使用同一套 HTTP API。所有接口位于 `/api/v1` 下，完整的数据结构与错误包络见 [OpenAPI 规范](https://github.com/rdrive-app/rdrive/blob/main/docs/openapi.yaml)。
 
 | 能力 | 接口 |
 | --- | --- |

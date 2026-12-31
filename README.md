@@ -13,17 +13,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ThinkerWen/rdrive-app/actions/workflows/ci.yml"><img src="https://github.com/ThinkerWen/rdrive-app/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/ThinkerWen/rdrive-app/releases"><img src="https://img.shields.io/github/v/release/ThinkerWen/rdrive-app?display_name=tag&sort=semver" alt="Release"></a>
+  <a href="https://github.com/rdrive-app/rdrive-app/actions/workflows/ci.yml"><img src="https://github.com/rdrive-app/rdrive-app/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/rdrive-app/rdrive-app/releases"><img src="https://img.shields.io/github/v/release/rdrive-app/rdrive-app?display_name=tag&sort=semver" alt="Release"></a>
   <a href="https://flutter.dev/"><img src="https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white" alt="Flutter"></a>
-  <a href="https://github.com/ThinkerWen/rdrive-app/blob/main/pubspec.yaml"><img src="https://img.shields.io/badge/Dart-3.14-0175C2?logo=dart&logoColor=white" alt="Dart"></a>
-  <a href="https://github.com/ThinkerWen/rdrive"><img src="https://img.shields.io/badge/server-RDrive-6D28D9" alt="RDrive server"></a>
+  <a href="https://github.com/rdrive-app/rdrive-app/blob/main/pubspec.yaml"><img src="https://img.shields.io/badge/Dart-3.14-0175C2?logo=dart&logoColor=white" alt="Dart"></a>
+  <a href="https://github.com/rdrive-app/rdrive"><img src="https://img.shields.io/badge/server-RDrive-6D28D9" alt="RDrive server"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License"></a>
 </p>
 
-RDrive App is the Flutter mobile client for [RDrive](https://github.com/ThinkerWen/rdrive), built for Android first. It connects to your own RDrive server and shares its accounts, quotas, content deduplication, media metadata, private vault, and sharing APIs. The app focuses on automatic gallery backup and media management; server administration stays in the RDrive web UI.
+RDrive App is the Flutter mobile client for [RDrive](https://github.com/rdrive-app/rdrive), built for Android first. It connects to your own RDrive server and shares its accounts, quotas, content deduplication, media metadata, private vault, and sharing APIs. The app focuses on automatic gallery backup and media management; server administration stays in the RDrive web UI.
 
-> Server project: [ThinkerWen/rdrive](https://github.com/ThinkerWen/rdrive)
+> Server project: [rdrive-app/rdrive](https://github.com/rdrive-app/rdrive)
 
 ## Features
 
@@ -41,7 +41,7 @@ RDrive App is the Flutter mobile client for [RDrive](https://github.com/ThinkerW
 
 ## Download
 
-Android arm64 builds are published to [GitHub Releases](https://github.com/ThinkerWen/rdrive-app/releases). Pushing a `v*` tag runs the release workflow, which verifies the project, builds a release APK, and attaches it to the release:
+Android arm64 builds are published to [GitHub Releases](https://github.com/rdrive-app/rdrive-app/releases). Pushing a `v*` tag runs the release workflow, which verifies the project, builds a release APK, and attaches it to the release:
 
 | Platform | Release asset |
 | --- | --- |
@@ -55,12 +55,12 @@ Requirements:
 
 - Flutter 3.50+ with Dart `^3.14.0`
 - Android SDK and JDK 17 for Android builds
-- A running RDrive server ([ThinkerWen/rdrive](https://github.com/ThinkerWen/rdrive))
+- A running RDrive server ([rdrive-app/rdrive](https://github.com/rdrive-app/rdrive))
 
 Create the administrator account in the RDrive web UI first; the app signs in with that account and does not initialize the server itself.
 
 ```bash
-git clone https://github.com/ThinkerWen/rdrive-app.git
+git clone https://github.com/rdrive-app/rdrive-app.git
 cd rdrive-app
 flutter pub get
 flutter run
@@ -152,7 +152,7 @@ The workflow writes the keystore to `android/app/rdrive-release.jks` and its set
 
 ## API
 
-The app uses the same HTTP API as the RDrive web client. All endpoints are served under `/api/v1`; see the [OpenAPI specification](https://github.com/ThinkerWen/rdrive/blob/main/docs/openapi.yaml) for schemas and error envelopes.
+The app uses the same HTTP API as the RDrive web client. All endpoints are served under `/api/v1`; see the [OpenAPI specification](https://github.com/rdrive-app/rdrive/blob/main/docs/openapi.yaml) for schemas and error envelopes.
 
 | Area | Endpoints |
 | --- | --- |
