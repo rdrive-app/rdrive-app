@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rdrive_app/data/api_client.dart';
@@ -14,6 +15,21 @@ import 'package:rdrive_app/data/repositories.dart';
 import 'package:rdrive_app/state/transfer_controller.dart';
 
 class _MemoryTransferDatabase extends LocalDatabase {
+  OfflineFile? pinned;
+
+  @override
+  Future<List<OfflineFile>> listOffline() async => [?pinned];
+
+  @override
+  Future<OfflineFile?> offlineForNode(String nodeId) async => pinned;
+
+  @override
+  Future<bool> publishOffline(OfflineFile file, String? previousPath) async {
+    if (pinned?.localPath != previousPath) return false;
+    pinned = OfflineFile.fromMap(file.toMap());
+    return true;
+  }
+
   final Map<String, TransferTask> rows = {};
 
   @override
@@ -203,7 +219,109 @@ Future<TransferTask> _waitForStatus(
   fail('Transfer $id did not reach ${status.name}');
 }
 
+class _TempOffline extends OfflineRepository {
+  _TempOffline(this.root, {required super.api, required super.db});
+  final Directory root;
+
+  @override
+  Future<Directory> offlineDirectory() async => root;
+}
+
 void main() {
+  test(
+    'concurrent offline downloads reserve capacity and release it on stop',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final api = ApiClient();
+      addTearDown(api.dispose);
+      final db = _MemoryTransferDatabase();
+      final offline = OfflineRepository(api: api, db: db);
+      await offline.setLimit(10);
+      final task = TransferTask.fromMap({
+        'id': 'one',
+        'kind': 'download',
+        'local_path': '/unused/one',
+        'status': 'queued',
+      });
+      final second = TransferTask.fromMap({...task.toMap(), 'id': 'two'});
+      final first = offline.reserve(task, 6, null);
+      await expectLater(
+        offline.reserve(second, 5, null),
+        throwsA(
+          isA<ApiException>().having((e) => e.code, 'code', 'offline_limit'),
+        ),
+      );
+      await first;
+      offline.release(task.id);
+      await offline.reserve(second, 5, null);
+      offline.release(second.id);
+    },
+  );
+
+  test(
+    'offline refresh keeps the old copy until same-size replacement verifies',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final root = await Directory.systemTemp.createTemp('offline-refresh-');
+      addTearDown(() => root.delete(recursive: true));
+      final old = await File('${root.path}/old.txt').writeAsString('old');
+      final db = _MemoryTransferDatabase();
+      final legacy = OfflineFile.fromMap({
+        'node_id': 'node',
+        'size_bytes': 3,
+        'local_path': old.path,
+      });
+      db.pinned = legacy;
+      expect(legacy.checksum, isNull);
+      var body = 'bad';
+      final digest = sha256.convert(utf8.encode('new')).toString();
+      final api = ApiClient(
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/original-info')) {
+            return http.Response(
+              jsonEncode({
+                'node_id': 'node',
+                'size_bytes': 3,
+                'checksum_sha256': digest,
+              }),
+              200,
+            );
+          }
+          return http.Response(body, 200);
+        }),
+      )..configure(baseUrl: 'https://drive.test', token: 'token');
+      addTearDown(api.dispose);
+      final offline = _TempOffline(root, api: api, db: db);
+      final controller = TransferController(api: api, db: db, offline: offline);
+      addTearDown(controller.dispose);
+      await controller.attach();
+      final node = RDriveNode.fromJson({
+        'id': 'node',
+        'name': 'old.txt',
+        'size_bytes': 3,
+      });
+      expect(await offline.hasUpdate(legacy), isTrue);
+      expect(await controller.enqueueDownload(node), isNull);
+      final task = (await controller.enqueueDownload(node, refresh: true))!;
+      expect(
+        (await controller.waitForTask(task.id))?.status,
+        TransferStatus.failed,
+      );
+      expect(await old.readAsString(), 'old');
+      expect(db.pinned?.localPath, old.path);
+      body = 'new';
+      await controller.retryTask(task.id);
+      expect(
+        (await controller.waitForTask(task.id))?.status,
+        TransferStatus.completed,
+      );
+      expect(await File(db.pinned!.localPath).readAsString(), 'new');
+      expect(db.pinned!.checksum, digest);
+      expect(await offline.hasUpdate(db.pinned!), isFalse);
+      expect(await old.exists(), isFalse);
+    },
+  );
+
   test('chunk retry resumes completed parts and finalize response loss is idempotent', () async {
     final content = List<int>.generate(10, (index) => index + 1);
     final file = File(

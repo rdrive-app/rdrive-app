@@ -1,14 +1,12 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 
 import '../services/share_intent_service.dart';
 import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
-import '../widgets/rdrive_file_icon.dart';
+import 'share_import_sheet.dart';
 import '../widgets/rdrive_ui.dart';
 import 'discover_screen.dart';
 import 'files_screen.dart';
@@ -28,6 +26,8 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _index = 0;
   final Set<String> _handledShareFiles = {};
+  final _incoming = <String>[];
+  bool _reviewing = false;
 
   @override
   void initState() {
@@ -66,31 +66,40 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Future<void> _handleSharedFiles(List<String> paths) async {
-    if (!mounted || paths.isEmpty) return;
-    var queued = 0;
-    for (final path in paths) {
-      if (!_handledShareFiles.add(path)) continue;
-      final file = File(path);
-      try {
-        if (!await file.exists()) continue;
-        final name = p.basename(path);
-        final size = await file.length();
-        await widget.controller.transfers.enqueueUpload(
-          file: file,
-          name: name,
-          sizeBytes: size,
-          mimeType: mimeForName(name) ?? 'application/octet-stream',
-          parentId: null,
-        );
-        queued++;
-      } catch (_) {
-        _handledShareFiles.remove(path);
-      }
-    }
     if (!mounted) return;
-    if (queued > 0) {
-      setState(() => _index = 2);
-      showRDriveToast(context, '已加入上传队列 · $queued 个文件');
+    _incoming.addAll(paths.where(_handledShareFiles.add));
+    if (_reviewing) return;
+    _reviewing = true;
+    try {
+      while (mounted && _incoming.isNotEmpty) {
+        final batch = List<String>.of(_incoming);
+        _incoming.clear();
+        final queued = <String>{};
+        for (final task in widget.controller.transfers.tasks) {
+          if (batch.remove(task.localPath)) {
+            await ShareIntentService.finish(task.localPath);
+          }
+        }
+        if (!mounted || batch.isEmpty) continue;
+        await showRDriveSheet<void>(
+          context,
+          (_) => ShareImportSheet(
+            controller: widget.controller,
+            paths: batch,
+            queued: queued,
+          ),
+          dismissible: false,
+        );
+        if (!mounted) return;
+        for (final path in batch) {
+          if (!queued.contains(path)) {
+            await ShareIntentService.finish(path, discard: true);
+          }
+        }
+        if (mounted && queued.isNotEmpty) setState(() => _index = 2);
+      }
+    } finally {
+      _reviewing = false;
     }
   }
 

@@ -285,6 +285,7 @@ Future<String?> showTextInputDialog(
   required String hintText,
   String confirmLabel = '确定',
   String? initialValue,
+  bool obscureText = false,
 }) {
   return showRDriveDialog<String>(
     context,
@@ -293,12 +294,14 @@ Future<String?> showTextInputDialog(
       hintText: hintText,
       confirmLabel: confirmLabel,
       initialValue: initialValue,
+      obscureText: obscureText,
     ),
   );
 }
 
 class _TextInputDialogBody extends StatefulWidget {
   const _TextInputDialogBody({
+    required this.obscureText,
     required this.title,
     required this.hintText,
     required this.confirmLabel,
@@ -309,6 +312,7 @@ class _TextInputDialogBody extends StatefulWidget {
   final String hintText;
   final String confirmLabel;
   final String? initialValue;
+  final bool obscureText;
 
   @override
   State<_TextInputDialogBody> createState() => _TextInputDialogBodyState();
@@ -355,6 +359,7 @@ class _TextInputDialogBodyState extends State<_TextInputDialogBody> {
         RDriveTextField(
           controller: _controller,
           hintText: widget.hintText,
+          obscureText: widget.obscureText,
           autofocus: true,
           onSubmitted: (_) => _submit(),
         ),

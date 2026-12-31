@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowManager
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import cn.rdrive.rdrive_app.background.BackgroundScheduler
@@ -13,19 +14,21 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.io.FileInputStream
+import java.io.IOException
 import java.io.FileOutputStream
 import java.util.Collections
 import java.util.TimeZone
 
 class MainActivity : FlutterActivity() {
     companion object {
+        private const val MIN_FREE = 16L * 1024 * 1024
         private const val CHANNEL = "cn.rdrive.rdrive_app/share_intent"
         private const val BACKGROUND_CHANNEL = "cn.rdrive.app/background_backup"
         private const val DEVICE_STATE_CHANNEL = "cn.rdrive.app/device_state"
     }
 
     private val pendingSharedFiles = Collections.synchronizedList(mutableListOf<String>())
+    private val shareInbox by lazy { getSharedPreferences("share_inbox", MODE_PRIVATE) }
     private var channel: MethodChannel? = null
     private var inForeground = false
     private val albumTrash by lazy { AlbumTrash(this) }
@@ -38,6 +41,7 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         BackgroundScheduler.setActivityCreated()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handleShareIntent(intent)
     }
 
     override fun onStart() {
@@ -67,6 +71,22 @@ class MainActivity : FlutterActivity() {
             methodChannel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getInitialShare" -> result.success(consumePendingFiles())
+                    "ackShare" -> {
+                        (call.arguments as? String)?.let { shareInbox.edit().remove(it).apply() }
+                        result.success(null)
+                    }
+                    "releaseShare" -> {
+                        val path = call.arguments as? String
+                        val file = path?.let { File(it) }
+                        val batch = file?.parentFile
+                        if (path != null) shareInbox.edit().remove(path).apply()
+                        if (file != null && batch != null && batch.parentFile == File(filesDir, "shared_inbox") &&
+                            file.canonicalFile == file.absoluteFile && file.isFile) {
+                            file.delete()
+                            batch.delete()
+                        }
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -103,6 +123,11 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "read" -> result.success(readDeviceState())
+                "vaultPrivacy" -> {
+                    val flag = WindowManager.LayoutParams.FLAG_SECURE
+                    if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
+                    result.success(null)
+                }
                 "backupGuide" -> {
                     val power = getSystemService(POWER_SERVICE) as PowerManager
                     result.success(mapOf(
@@ -114,7 +139,6 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
-        handleShareIntent(intent)
     }
 
     private fun openBackupSettings(target: String?): Boolean {
@@ -145,7 +169,7 @@ class MainActivity : FlutterActivity() {
 
     private fun consumePendingFiles(): ArrayList<String> {
         synchronized(pendingSharedFiles) {
-            val files = ArrayList(pendingSharedFiles)
+            val files = ArrayList((pendingSharedFiles + shareInbox.all.keys).distinct())
             pendingSharedFiles.clear()
             return files
         }
@@ -180,6 +204,7 @@ class MainActivity : FlutterActivity() {
     private fun handleShareIntent(intent: Intent?) {
         val action = intent?.action ?: return
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+        setIntent(Intent(this, MainActivity::class.java))
         val uris = try {
             extractStreamUris(intent)
         } catch (_: Exception) {
@@ -189,9 +214,15 @@ class MainActivity : FlutterActivity() {
         Thread {
             val copied = copyToInbox(uris)
             if (copied.isEmpty()) return@Thread
-            pendingSharedFiles.addAll(copied)
+            val editor = shareInbox.edit()
+            copied.filter { it.startsWith("/") }.forEach { editor.putBoolean(it, true) }
+            editor.apply()
             runOnUiThread {
-                channel?.invokeMethod("onShareReceived", ArrayList(copied))
+                if (isDestroyed || channel == null) {
+                    pendingSharedFiles.addAll(copied.filter { it.startsWith("!") })
+                } else {
+                    channel?.invokeMethod("onShareReceived", ArrayList(copied))
+                }
             }
         }.start()
     }
@@ -216,37 +247,45 @@ class MainActivity : FlutterActivity() {
 
     private fun copyToInbox(uris: List<Uri>): List<String> {
         val inbox = File(filesDir, "shared_inbox")
-        val batch = File(inbox, System.currentTimeMillis().toString())
-        if (!batch.mkdirs() && !batch.isDirectory) return emptyList()
+        val batch = File(inbox, java.util.UUID.randomUUID().toString())
+        if (!batch.mkdirs()) return uris.indices.map { "!space:$it" }
         val copied = mutableListOf<String>()
         uris.forEachIndexed { index, uri ->
-            val file = copyUriToFile(uri, batch, index)
-            if (file != null) copied.add(file.absolutePath)
+            try {
+                copied.add(copyUriToFile(uri, batch, index).absolutePath)
+            } catch (error: Exception) {
+                val reason = if (error is IOException &&
+                    (batch.usableSpace < MIN_FREE || error.message?.contains("ENOSPC") == true)) "space" else "read"
+                copied.add("!$reason:$index")
+            }
         }
-        if (copied.isEmpty()) {
-            batch.delete()
-        }
+        batch.delete()
         return copied
     }
 
-    private fun copyUriToFile(uri: Uri, directory: File, index: Int): File? {
+    private fun copyUriToFile(uri: Uri, directory: File, index: Int): File {
+        require(uri.scheme == "content" && uri.authority != null)
+        require(packageManager.resolveContentProvider(uri.authority!!, 0)?.packageName != packageName)
         val destination = uniqueDestination(directory, resolveFileName(uri, index))
-        return try {
-            val input = if (uri.scheme == "file") {
-                val path = uri.path ?: return null
-                FileInputStream(File(path))
-            } else {
-                contentResolver.openInputStream(uri) ?: return null
-            }
-            input.use { source ->
+        try {
+            checkNotNull(contentResolver.openInputStream(uri)).use { source ->
                 FileOutputStream(destination).use { sink ->
-                    source.copyTo(sink)
+                    val buffer = ByteArray(128 * 1024)
+                    var remaining = directory.usableSpace - MIN_FREE
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        if (remaining < count) throw IOException("ENOSPC")
+                        sink.write(buffer, 0, count)
+                        remaining -= count
+                    }
+                    sink.fd.sync()
                 }
             }
-            destination
-        } catch (_: Exception) {
+            return destination
+        } catch (error: Exception) {
             destination.delete()
-            null
+            throw error
         }
     }
 
@@ -267,15 +306,13 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
-        } else if (uri.scheme == "file") {
-            displayName = uri.lastPathSegment
         }
         val cleaned = displayName
             ?.substringAfterLast('/')
             ?.replace(Regex("[\\\\/:*?\"<>|]"), "_")
             ?.trim()
             ?.take(180)
-        if (!cleaned.isNullOrEmpty()) return cleaned
+        if (!cleaned.isNullOrEmpty() && cleaned != "." && cleaned != "..") return cleaned
         val extension = contentResolver.getType(uri)
             ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
         return "shared_${System.currentTimeMillis()}_$index" +

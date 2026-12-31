@@ -5,6 +5,7 @@ import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
 import '../widgets/album_picker.dart';
+import '../widgets/rdrive_share_sheet.dart';
 import '../widgets/rdrive_sheets.dart';
 import '../widgets/rdrive_ui.dart';
 import 'media_gallery_screen.dart';
@@ -94,6 +95,11 @@ class _CloudAlbumsScreenState extends State<CloudAlbumsScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
+            leading: const Icon(PhosphorIconsRegular.link),
+            title: const Text('分享相册'),
+            onTap: () => Navigator.pop(sheet, 'share'),
+          ),
+          ListTile(
             leading: const Icon(PhosphorIconsRegular.pencilSimple),
             title: const Text('重命名'),
             onTap: () => Navigator.pop(sheet, 'rename'),
@@ -110,6 +116,15 @@ class _CloudAlbumsScreenState extends State<CloudAlbumsScreen> {
       ),
     );
     if (!mounted || choice == null || session != controller.api.token) return;
+    if (choice == 'share') {
+      await showAlbumShareSheet(
+        context,
+        controller: controller,
+        collectionId: id,
+        name: album['name'] as String,
+      );
+      return;
+    }
     if (choice == 'rename') {
       if (await editAlbumName(context, controller, album: album) == null) {
         return;

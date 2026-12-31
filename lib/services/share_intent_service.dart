@@ -30,6 +30,19 @@ class ShareIntentService {
     _channel.setMethodCallHandler(null);
   }
 
+  static Future<void> finish(String path, {bool discard = false}) async {
+    try {
+      await _channel.invokeMethod<void>(
+        discard ? 'releaseShare' : 'ackShare',
+        path,
+      );
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
   static List<String> parseSharedPaths(Object? raw) {
     if (raw is! List) return const [];
     return raw

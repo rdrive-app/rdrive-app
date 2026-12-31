@@ -15,9 +15,12 @@ import '../utils/media_grouping.dart';
 import '../widgets/rdrive_file_icon.dart';
 import '../widgets/rdrive_live_badge.dart';
 import '../widgets/rdrive_sheets.dart';
+import '../widgets/rdrive_share_sheet.dart';
+import 'shares_screen.dart';
 import '../widgets/rdrive_ui.dart';
 import '../widgets/media_trash_sheet.dart';
 import 'preview_screen.dart';
+import 'offline_screen.dart';
 import 'vault_screen.dart';
 
 class _Crumb {
@@ -554,6 +557,19 @@ class _FilesScreenState extends State<FilesScreen> {
                 }
               },
             ),
+            if (node.isFolder)
+              _ActionTile(
+                icon: PhosphorIconsRegular.link,
+                label: '分享文件夹',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  showCloudShareSheet(
+                    context,
+                    controller: _controller,
+                    node: node,
+                  );
+                },
+              ),
             if (!node.isFolder)
               _ActionTile(
                 icon: offline
@@ -788,7 +804,48 @@ class _FilesScreenState extends State<FilesScreen> {
               ),
             ),
           ] else
-            const Spacer(),
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    RDriveButton(
+                      label: '我的分享',
+                      icon: PhosphorIconsRegular.link,
+                      compact: true,
+                      variant: RDriveButtonVariant.ghost,
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SharesScreen(controller: _controller),
+                        ),
+                      ),
+                    ),
+                    RDriveButton(
+                      label: '离线可用',
+                      icon: PhosphorIconsRegular.cloudArrowDown,
+                      compact: true,
+                      variant: RDriveButtonVariant.ghost,
+                      onPressed: () async {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => Scaffold(
+                              backgroundColor: colors.background,
+                              body: SafeArea(
+                                child: OfflineScreen(
+                                  controller: _controller,
+                                  onOpenSettings: widget.onOpenSettings,
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                        if (mounted) await _fetchOfflineIds();
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
           RDriveIconButton(
             icon: _viewMode == FilesViewMode.grid
                 ? PhosphorIconsRegular.listBullets

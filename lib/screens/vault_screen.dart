@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:rdrive_app/widgets/rdrive_material.dart';
 
@@ -26,7 +28,11 @@ class VaultScreen extends StatefulWidget {
   State<VaultScreen> createState() => _VaultScreenState();
 }
 
-class _VaultScreenState extends State<VaultScreen> {
+class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
+  static const _privacyChannel = MethodChannel('cn.rdrive.app/device_state');
+  int _session = 0;
+  bool _picking = false;
+  late final ApiClient _api;
   static const _uploads = VaultUploadService();
   static const _deviceDownloads = DeviceDownloadService();
 
@@ -50,17 +56,46 @@ class _VaultScreenState extends State<VaultScreen> {
   int _loadSequence = 0;
 
   AppController get _controller => widget.controller;
-  ApiClient get _api => _controller.api;
   String? get _currentFolderId => _crumbs.isEmpty ? null : _crumbs.last.id;
 
   @override
   void initState() {
     super.initState();
+    _api = widget.controller.api;
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_protectWindow(true));
     unawaited(_checkStatus());
+  }
+
+  Future<void> _protectWindow(bool enabled) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _privacyChannel.invokeMethod<void>('vaultPrivacy', enabled);
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.paused || _picking) return;
+    _passwordController.clear();
+    _confirmController.clear();
+    final route = ModalRoute.of(context);
+    if (route != null && route.isActive && !route.isCurrent) {
+      Navigator.of(context).popUntil((entry) => entry == route);
+    }
+    if (_unlocked || _submitting) unawaited(_lock());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_protectWindow(false));
+    _session++;
+    if (_api.vaultToken != null) unawaited(_revoke());
     _passwordController.dispose();
     _confirmController.dispose();
     super.dispose();
@@ -120,11 +155,13 @@ class _VaultScreenState extends State<VaultScreen> {
       return;
     }
     setState(() => _submitting = true);
+    final session = ++_session;
     final wasSetup = !_configured;
     try {
       final data = wasSetup
           ? await _api.setupVault(password)
           : await _api.unlockVault(password);
+      if (!mounted || session != _session) return;
       final token = data['token']?.toString();
       if (token == null || token.isEmpty) {
         throw const ApiException(0, 'bad_response', '服务器未返回私密空间访问凭据');
@@ -154,19 +191,28 @@ class _VaultScreenState extends State<VaultScreen> {
     } catch (error) {
       if (mounted) showRDriveToast(context, '解锁失败：$error', error: true);
     } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (mounted && session == _session) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _revoke() async {
+    final request = _api.lockVault();
+    _api.setVaultToken(null);
+    try {
+      await request;
+    } catch (_) {
+      // The local grant is cleared even if it has already expired.
     }
   }
 
   Future<void> _lock() async {
-    try {
-      await _api.lockVault();
-    } catch (_) {
-      // The local grant is cleared even if it has already expired.
-    }
-    _api.setVaultToken(null);
-    if (!mounted) return;
+    _session++;
+    _loadSequence++;
+    final request = _revoke();
     setState(() {
+      _submitting = false;
+      _nodeLoading = false;
+      _uploadLabel = null;
       _unlocked = false;
       _trashMode = false;
       _crumbs.clear();
@@ -174,6 +220,7 @@ class _VaultScreenState extends State<VaultScreen> {
       _error = null;
     });
     showRDriveToast(context, '私密空间已锁定');
+    await request;
   }
 
   void _handleVaultError(Object error, {String fallback = '操作失败'}) {
@@ -197,6 +244,7 @@ class _VaultScreenState extends State<VaultScreen> {
   }
 
   Future<void> _loadNodes({bool silent = false}) async {
+    if (!_unlocked || !mounted) return;
     final sequence = ++_loadSequence;
     if (!silent && mounted) {
       setState(() {
@@ -295,8 +343,11 @@ class _VaultScreenState extends State<VaultScreen> {
   Future<void> _pickAndUpload() async {
     if (_uploading || _trashMode) return;
     try {
-      final picked = await FilePicker.pickFiles();
-      if (picked.isEmpty || !mounted) return;
+      _picking = true;
+      final picked = await FilePicker.pickFiles().whenComplete(
+        () => _picking = false,
+      );
+      if (picked.isEmpty || !mounted || !_unlocked) return;
       setState(() {
         _uploading = true;
         _uploadProgress = 0;

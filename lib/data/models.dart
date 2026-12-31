@@ -100,6 +100,11 @@ class RDriveNode {
 
 class RDriveShareLink {
   const RDriveShareLink({
+    this.kind = 'file',
+    this.viewCount = 0,
+    this.downloadCount = 0,
+    this.maxViews,
+    this.createdAt,
     required this.id,
     required this.token,
     required this.targetNodeId,
@@ -113,6 +118,25 @@ class RDriveShareLink {
   final String id;
   final String token;
   final String targetNodeId;
+  final String kind;
+  final int viewCount;
+  final int downloadCount;
+  final int? maxViews;
+  final DateTime? createdAt;
+
+  String get availability {
+    if (status == 'revoked') return '已撤销';
+    if (status == 'expired' ||
+        (expiresAt != null && !expiresAt!.isAfter(DateTime.now()))) {
+      return '已过期';
+    }
+    if (status != 'active' || token.isEmpty) return '已失效';
+    if (maxViews != null && viewCount >= maxViews!) return '访问已达上限';
+    return '有效';
+  }
+
+  bool get canDistribute => availability == '有效';
+  bool get canRevoke => status == 'active' && id.isNotEmpty;
   final String targetName;
   final DateTime? expiresAt;
   final int? maxDownloads;
@@ -124,6 +148,11 @@ class RDriveShareLink {
       id: json['id'] as String? ?? '',
       token: json['token'] as String? ?? '',
       targetNodeId: json['target_node_id'] as String? ?? '',
+      kind: json['kind'] as String? ?? 'file',
+      viewCount: _asInt(json['view_count']),
+      downloadCount: _asInt(json['download_count']),
+      maxViews: _nullableInt(json['max_views']),
+      createdAt: _parseDate(json['created_at']),
       targetName: json['target_name'] as String? ?? '',
       expiresAt: _parseDate(json['expires_at']),
       maxDownloads: _nullableInt(json['max_downloads']),
@@ -971,6 +1000,7 @@ class TransferTask {
 
 class OfflineFile {
   const OfflineFile({
+    this.checksum,
     required this.nodeId,
     required this.name,
     required this.mimeType,
@@ -985,6 +1015,7 @@ class OfflineFile {
   final int sizeBytes;
   final String localPath;
   final int downloadedAt;
+  final String? checksum;
 
   Map<String, dynamic> toMap() => {
     'node_id': nodeId,
@@ -993,6 +1024,7 @@ class OfflineFile {
     'size_bytes': sizeBytes,
     'local_path': localPath,
     'downloaded_at': downloadedAt,
+    'checksum': checksum,
   };
 
   factory OfflineFile.fromMap(Map<String, dynamic> map) {
@@ -1003,6 +1035,7 @@ class OfflineFile {
       sizeBytes: _asInt(map['size_bytes']),
       localPath: map['local_path'] as String? ?? '',
       downloadedAt: _asInt(map['downloaded_at']),
+      checksum: map['checksum'] as String?,
     );
   }
 }

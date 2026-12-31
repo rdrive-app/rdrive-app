@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:rdrive_app/widgets/rdrive_material.dart';
 
 import '../data/backup_preferences.dart';
+import '../data/repositories.dart';
 import '../l10n/rdrive_strings.dart';
 import '../services/network_router.dart';
 import '../state/app_controller.dart';
@@ -62,6 +63,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   AppController get _controller => widget.controller;
   int? _cacheBytes;
+  int? _offlineBytes;
+  int? _availableBytes;
+  int _offlineLimit = 0;
   bool _avatarBusy = false;
 
   @override
@@ -129,7 +133,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _loadCacheUsage() async {
     final bytes = await _controller.mediaCache.usageBytes();
-    if (mounted) setState(() => _cacheBytes = bytes);
+    final offline = _controller.offline;
+    final used = await offline.usageBytes();
+    final free = await offline.availableBytes();
+    final limit = await offline.limitBytes();
+    if (!mounted) return;
+    setState(() {
+      _cacheBytes = bytes;
+      _offlineBytes = used;
+      _availableBytes = free;
+      _offlineLimit = limit;
+    });
+  }
+
+  String _limitLabel(int bytes) => bytes == 0 ? '不限' : formatBytes(bytes);
+
+  Future<void> _chooseLimit() async {
+    final limit = await showRDriveSheet<int>(
+      context,
+      (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const RDriveSectionTitle('离线空间上限'),
+            for (final amount in [1, 5, 10, 20, 50, 0])
+              _SettingNavRow(
+                icon: PhosphorIconsRegular.hardDrives,
+                title: _limitLabel(amount * OfflineRepository.gib),
+                value: _offlineLimit == amount * OfflineRepository.gib
+                    ? '当前'
+                    : '',
+                onTap: () =>
+                    Navigator.of(sheet).pop(amount * OfflineRepository.gib),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (limit == null || !mounted) return;
+    await _controller.offline.setLimit(limit);
+    await _loadCacheUsage();
   }
 
   Future<void> _clearCache() async {
@@ -765,13 +809,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               horizontal: 14,
                               vertical: 4,
                             ),
-                            child: _SettingNavRow(
-                              icon: PhosphorIconsRegular.hardDrives,
-                              title: '预览图缓存',
-                              value: _cacheBytes == null
-                                  ? '计算中'
-                                  : formatBytes(_cacheBytes!),
-                              onTap: _clearCache,
+                            child: Column(
+                              children: [
+                                _SettingNavRow(
+                                  icon: PhosphorIconsRegular.cloudArrowDown,
+                                  title: '离线空间上限',
+                                  subtitle: _offlineBytes == null
+                                      ? '计算中'
+                                      : '${formatBytes(_offlineBytes!)} / ${_limitLabel(_offlineLimit)}',
+                                  value: _availableBytes == null
+                                      ? ''
+                                      : '本机可用 ${formatBytes(_availableBytes!)}',
+                                  onTap: _chooseLimit,
+                                ),
+                                _SettingDivider(color: colors.border),
+                                _SettingNavRow(
+                                  icon: PhosphorIconsRegular.hardDrives,
+                                  title: '预览图缓存',
+                                  value: _cacheBytes == null
+                                      ? '计算中'
+                                      : formatBytes(_cacheBytes!),
+                                  onTap: _clearCache,
+                                ),
+                              ],
                             ),
                           ),
                           const SizedBox(height: 20),

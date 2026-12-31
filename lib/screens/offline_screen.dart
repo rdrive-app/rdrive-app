@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:rdrive_app/widgets/rdrive_material.dart';
 
 import '../data/models.dart';
+import '../data/api_client.dart';
 import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
@@ -32,6 +33,9 @@ class _OfflineScreenState extends State<OfflineScreen> {
   List<OfflineFile> _files = [];
   bool _loading = true;
   int _seenVersion = -1;
+  bool _checking = false;
+  final _states = <String, String>{};
+  final _updating = <String>{};
 
   AppController get _controller => widget.controller;
 
@@ -77,6 +81,64 @@ class _OfflineScreenState extends State<OfflineScreen> {
       if (mounted) showRDriveToast(context, '已移除离线缓存');
     } catch (error) {
       if (mounted) showRDriveToast(context, '移除失败：$error', error: true);
+    }
+  }
+
+  Future<void> _checkVersions() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _states.clear();
+    });
+    try {
+      await _load(silent: true);
+      for (final file in _files) {
+        if (!mounted) return;
+        String status;
+        try {
+          status = await _controller.offline.hasUpdate(file)
+              ? '云端已更新'
+              : '已是最新版';
+        } on ApiException catch (error) {
+          status = error.isNotFound || error.isGone ? '云端文件不可用' : '检查版本失败';
+          if (error.isNetwork || error.isUnauthorized) {
+            if (mounted) {
+              showRDriveToast(context, '检查版本失败，离线副本仍可用', error: true);
+            }
+            break;
+          }
+        } catch (_) {
+          status = '检查版本失败';
+        }
+        if (!mounted) return;
+        setState(() => _states[file.localPath] = status);
+      }
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _update(OfflineFile file) async {
+    setState(() => _updating.add(file.nodeId));
+    try {
+      final node = await _controller.api.fetchNode(file.nodeId);
+      if (!mounted || !_files.contains(file)) return;
+      final task = await _controller.transfers.enqueueDownload(
+        node,
+        refresh: true,
+      );
+      if (task == null) return;
+      final result = await _controller.transfers.waitForTask(task.id);
+      if (!mounted) return;
+      if (result?.status == TransferStatus.completed) {
+        await _load(silent: true);
+      } else {
+        showRDriveToast(context, '更新未完成，已保留离线副本', error: true);
+      }
+    } catch (_) {
+      if (mounted) showRDriveToast(context, '更新未完成，已保留离线副本', error: true);
+    } finally {
+      if (mounted) setState(() => _updating.remove(file.nodeId));
     }
   }
 
@@ -129,6 +191,13 @@ class _OfflineScreenState extends State<OfflineScreen> {
     final colors = RDriveColors.of(context);
     final totalBytes = _files.fold<int>(0, (sum, file) => sum + file.sizeBytes);
     final body = _buildBody(colors);
+    final checkButton = _checking
+        ? const RDriveSpinner(size: 18)
+        : RDriveIconButton(
+            icon: PhosphorIconsRegular.arrowClockwise,
+            tooltip: '检查云端版本',
+            onPressed: _checkVersions,
+          );
     if (widget.embedded) {
       return Column(
         children: [
@@ -146,6 +215,7 @@ class _OfflineScreenState extends State<OfflineScreen> {
                       ),
                     ),
                   ),
+                  checkButton,
                   RDriveIconButton(
                     icon: PhosphorIconsRegular.trash,
                     tooltip: '清空离线缓存',
@@ -164,11 +234,17 @@ class _OfflineScreenState extends State<OfflineScreen> {
     return Column(
       children: [
         RDriveTopBar(
-          title: '离线缓存',
+          title: '离线可用',
+          leading: RDriveIconButton(
+            icon: PhosphorIconsRegular.arrowLeft,
+            tooltip: '返回',
+            onPressed: () => Navigator.of(context).pop(),
+          ),
           subtitle: _files.isEmpty
               ? null
               : '${_files.length} 个文件 · ${formatBytes(totalBytes)}',
           actions: [
+            if (_files.isNotEmpty) checkButton,
             if (_files.isNotEmpty)
               RDriveIconButton(
                 icon: PhosphorIconsRegular.trash,
@@ -197,7 +273,7 @@ class _OfflineScreenState extends State<OfflineScreen> {
             message: '预览文件时可选择「离线保存」',
           )
         : RefreshIndicator(
-            onRefresh: _load,
+            onRefresh: _checkVersions,
             color: colors.primary,
             backgroundColor: colors.card,
             child: ListView.builder(
@@ -236,7 +312,7 @@ class _OfflineScreenState extends State<OfflineScreen> {
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              '${formatBytes(file.sizeBytes)} · 缓存于 $date',
+                              '${formatBytes(file.sizeBytes)} · $date',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -245,9 +321,25 @@ class _OfflineScreenState extends State<OfflineScreen> {
                                 height: 1.3,
                               ),
                             ),
+                            if (_states[file.localPath] case final status?)
+                              Text(
+                                status,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colors.mutedForeground,
+                                ),
+                              ),
                           ],
                         ),
                       ),
+                      if (_updating.contains(file.nodeId))
+                        const RDriveSpinner(size: 18)
+                      else if (_states[file.localPath] == '云端已更新')
+                        RDriveIconButton(
+                          icon: PhosphorIconsRegular.cloudArrowDown,
+                          tooltip: '更新离线副本',
+                          onPressed: () => _update(file),
+                        ),
                       RDriveIconButton(
                         icon: PhosphorIconsRegular.trash,
                         size: 32,

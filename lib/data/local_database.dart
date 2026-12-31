@@ -121,7 +121,7 @@ class LocalDatabase {
     final path = p.join(await getDatabasesPath(), databaseName);
     final opened = await openDatabase(
       path,
-      version: 7,
+      version: 8,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE cached_nodes(
@@ -137,6 +137,7 @@ class LocalDatabase {
         await db.execute('''
           CREATE TABLE offline_files(
             node_id TEXT PRIMARY KEY,
+            checksum TEXT,
             name TEXT NOT NULL,
             mime_type TEXT NOT NULL,
             size_bytes INTEGER NOT NULL,
@@ -228,6 +229,11 @@ class LocalDatabase {
           await _createSyncStateTables(db);
         }
         if (oldVersion < 7) await _createChecks(db);
+        if (oldVersion < 8) {
+          await db.execute(
+            'ALTER TABLE offline_files ADD COLUMN checksum TEXT',
+          );
+        }
       },
     );
     _database = opened;
@@ -363,13 +369,23 @@ class LocalDatabase {
     return result;
   }
 
-  Future<void> upsertOffline(OfflineFile file) async {
+  Future<bool> publishOffline(OfflineFile file, String? previousPath) async {
     final db = await database;
-    await db.insert(
+    if (previousPath != null) {
+      final changed = await db.update(
+        'offline_files',
+        file.toMap(),
+        where: 'node_id = ? AND local_path = ?',
+        whereArgs: [file.nodeId, previousPath],
+      );
+      return changed == 1;
+    }
+    final inserted = await db.insert(
       'offline_files',
       file.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      conflictAlgorithm: ConflictAlgorithm.ignore,
     );
+    return inserted != 0;
   }
 
   Future<List<OfflineFile>> listOffline() async {
@@ -390,14 +406,13 @@ class LocalDatabase {
     return OfflineFile.fromMap(rows.first);
   }
 
-  Future<void> deleteOffline(String nodeId) async {
+  Future<void> deleteOffline(OfflineFile file) async {
     final db = await database;
-    await db.delete('offline_files', where: 'node_id = ?', whereArgs: [nodeId]);
-  }
-
-  Future<void> clearOffline() async {
-    final db = await database;
-    await db.delete('offline_files');
+    await db.delete(
+      'offline_files',
+      where: 'node_id = ? AND local_path = ?',
+      whereArgs: [file.nodeId, file.localPath],
+    );
   }
 
   Future<List<TransferTask>> listTransfers() async {

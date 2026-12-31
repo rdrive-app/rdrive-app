@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -163,6 +164,67 @@ class MediaRepository {
 class OfflineRepository {
   OfflineRepository({required this.api, required this.db});
 
+  static const _limitKey = 'rdrive_offline_limit_bytes';
+  static const gib = 1024 * 1024 * 1024;
+  static const _space = MethodChannel('cn.rdrive.app/restore');
+  final _reservations = <String, ({int growth, int disk})>{};
+  Future<void> _admission = Future.value();
+
+  Future<int> limitBytes() async =>
+      (await SharedPreferences.getInstance()).getInt(_limitKey) ?? 0;
+
+  Future<void> setLimit(int bytes) async {
+    if (bytes < 0) throw ArgumentError.value(bytes);
+    await (await SharedPreferences.getInstance()).setInt(_limitKey, bytes);
+  }
+
+  Future<int> usageBytes() async => (await db.listOffline()).fold<int>(
+    0,
+    (total, file) => total + file.sizeBytes,
+  );
+
+  Future<int?> availableBytes() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _space.invokeMethod<int>('space');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<void> reserve(TransferTask task, int size, OfflineFile? previous) {
+    final admission = _admission.then((_) async {
+      final limit = await limitBytes();
+      final free = await availableBytes();
+      final part = File('${task.localPath}.part');
+      final partial = await part.exists() ? await part.length() : 0;
+      final growth = size - (previous?.sizeBytes ?? 0);
+      final disk = size - (partial <= size ? partial : 0);
+      final used = await usageBytes();
+      final pending = _reservations.values.fold<int>(
+        0,
+        (sum, item) => sum + item.growth,
+      );
+      if (limit > 0 && growth > 0 && used + pending + growth > limit) {
+        throw const ApiException(409, 'offline_limit', '离线空间已达上限，请移除离线文件或调整上限');
+      }
+      final reserved = _reservations.values.fold<int>(
+        0,
+        (sum, item) => sum + item.disk,
+      );
+      if (free != null && disk + reserved + 16 * 1024 * 1024 > free) {
+        throw const ApiException(409, 'local_space', '本机空间不足');
+      }
+      _reservations[task.id] = (growth: growth > 0 ? growth : 0, disk: disk);
+    });
+    _admission = admission.catchError((Object _) {});
+    return admission;
+  }
+
+  void release(String id) => _reservations.remove(id);
+
   final ApiClient api;
   final LocalDatabase db;
 
@@ -175,15 +237,42 @@ class OfflineRepository {
     return directory;
   }
 
-  Future<String> pathForNode(RDriveNode node) async {
+  Future<String> pathForNode(RDriveNode node, String taskId) async {
     final root = await offlineDirectory();
     final safeId = node.id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-    final directory = Directory(p.join(root.path, safeId));
+    final directory = Directory(p.join(root.path, safeId, taskId));
     if (!await directory.exists()) {
       await directory.create(recursive: true);
     }
     final safeName = node.name.replaceAll(RegExp(r'[/\\]'), '_');
-    return p.join(directory.path, safeName.isEmpty ? 'file' : safeName);
+    return p.join(
+      directory.path,
+      const ['', '.', '..'].contains(safeName) ? 'file' : safeName,
+    );
+  }
+
+  Future<({String checksum, int size})> cloudOriginal(String nodeId) async {
+    final info = await api.originalInfo(nodeId);
+    final checksum = info['checksum_sha256'];
+    final size = info['size_bytes'];
+    if (info['node_id'] != nodeId ||
+        size is! int ||
+        size < 0 ||
+        checksum is! String ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(checksum)) {
+      throw const ApiException(422, 'invalid_checksum', '原件信息不完整');
+    }
+    return (checksum: checksum, size: size);
+  }
+
+  Future<bool> hasUpdate(OfflineFile file) async {
+    final remote = await cloudOriginal(file.nodeId);
+    final local = File(file.localPath);
+    if (remote.size != file.sizeBytes ||
+        await local.length() != file.sizeBytes) {
+      return true;
+    }
+    return remote.checksum != (file.checksum ?? await sha256File(local));
   }
 
   Future<List<OfflineFile>> listOffline() async {
@@ -193,7 +282,7 @@ class OfflineRepository {
       if (await File(file.localPath).exists()) {
         result.add(file);
       } else {
-        await db.deleteOffline(file.nodeId);
+        await db.deleteOffline(file);
       }
     }
     return result;
@@ -203,7 +292,7 @@ class OfflineRepository {
     final record = await db.offlineForNode(nodeId);
     if (record == null) return null;
     if (!await File(record.localPath).exists()) {
-      await db.deleteOffline(nodeId);
+      await db.deleteOffline(record);
       return null;
     }
     return record;
@@ -212,9 +301,12 @@ class OfflineRepository {
   Future<void> saveOffline({
     required RDriveNode node,
     required String localPath,
+    required String checksum,
+    required OfflineFile? previous,
   }) async {
-    await db.upsertOffline(
+    final saved = await db.publishOffline(
       OfflineFile(
+        checksum: checksum,
         nodeId: node.id,
         name: node.name,
         mimeType: node.mimeType,
@@ -222,29 +314,41 @@ class OfflineRepository {
         localPath: localPath,
         downloadedAt: DateTime.now().millisecondsSinceEpoch,
       ),
+      previous?.localPath,
     );
+    if (!saved) {
+      await File(localPath).delete();
+      throw const ApiException(409, 'offline_changed', '离线文件已变化');
+    }
+    if (previous != null && previous.localPath != localPath) {
+      try {
+        await File(previous.localPath).delete();
+      } on FileSystemException {
+        // The verified copy is already published.
+      }
+    }
   }
 
   Future<void> removeOffline(String nodeId) async {
     final record = await db.offlineForNode(nodeId);
     if (record != null) {
-      final file = File(record.localPath);
-      if (await file.exists()) await file.delete();
-      final part = File('${record.localPath}.part');
-      if (await part.exists()) await part.delete();
+      await _removeCopy(record);
     }
-    await db.deleteOffline(nodeId);
+  }
+
+  Future<void> _removeCopy(OfflineFile record) async {
+    await db.deleteOffline(record);
+    final file = File(record.localPath);
+    if (await file.exists()) await file.delete();
+    final part = File('${record.localPath}.part');
+    if (await part.exists()) await part.delete();
   }
 
   Future<void> clearAll() async {
     final rows = await db.listOffline();
     for (final record in rows) {
-      final file = File(record.localPath);
-      if (await file.exists()) await file.delete();
-      final part = File('${record.localPath}.part');
-      if (await part.exists()) await part.delete();
+      await _removeCopy(record);
     }
-    await db.clearOffline();
   }
 }
 

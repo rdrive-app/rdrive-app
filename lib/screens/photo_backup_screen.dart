@@ -25,7 +25,6 @@ import '../widgets/rdrive_share_sheet.dart';
 import '../widgets/media_trash_sheet.dart';
 import '../widgets/date_locator_sheet.dart';
 import '../widgets/rdrive_live_badge.dart';
-import '../widgets/rdrive_sheets.dart';
 import '../widgets/rdrive_ui.dart';
 import 'local_media_viewer_screen.dart';
 import 'restore_screen.dart';
@@ -844,70 +843,14 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
 
   Future<void> _shareCloudSelection(List<RDriveMediaAsset> assets) async {
     if (_processingSelection || assets.isEmpty) return;
-    final session = _controller.api.token;
-    if (assets.length == 1) {
-      await showCloudShareSheet(
-        context,
-        controller: _controller,
-        node: _cloudNode(assets.single),
-      );
-      return;
-    }
-    final confirmed = await showConfirmDialog(
+    await showCloudShareSheet(
       context,
-      title: '云端分享',
-      message: '将创建 ${assets.length} 个公开链接，24 小时内可预览和下载，无需密码。',
-      confirmLabel: '创建链接',
+      controller: _controller,
+      node: _cloudNode(assets.first),
+      nodeIds: assets.length > 1
+          ? assets.map((asset) => asset.primaryFileId).toSet().toList()
+          : null,
     );
-    if (!mounted ||
-        confirmed != true ||
-        _processingSelection ||
-        session != _controller.api.token) {
-      return;
-    }
-    setState(() => _processingSelection = true);
-    final origin = SystemShareService.originOf(context);
-    final links = <String>[];
-    final expiry = DateTime.now().toUtc().add(const Duration(hours: 24));
-    try {
-      for (final asset in assets) {
-        if (!mounted || session != _controller.api.token) return;
-        try {
-          final link = await _controller.api.createShare(
-            nodeId: asset.primaryFileId,
-            expiresAt: expiry,
-          );
-          if (!mounted || session != _controller.api.token) return;
-          if (link.token.isNotEmpty) {
-            links.add(_controller.api.shareUrl(link.token));
-          }
-        } on ApiException catch (error) {
-          if (error.isUnauthorized) {
-            _controller.handleUnauthorized();
-            return;
-          }
-          if (error.isNetwork) break;
-        }
-      }
-      if (!mounted) return;
-      if (links.length != assets.length) {
-        final send = await showConfirmDialog(
-          context,
-          title: '云端分享',
-          message: '已创建链接 ${links.length} / ${assets.length}',
-          confirmLabel: links.isEmpty ? '确定' : '分享',
-        );
-        if (send != true || links.isEmpty || !mounted) return;
-      }
-      await SystemShareService.shareText(
-        text: links.join('\n'),
-        origin: origin,
-      );
-    } catch (_) {
-      if (mounted) showRDriveToast(context, '分享失败', error: true);
-    } finally {
-      if (mounted) setState(() => _processingSelection = false);
-    }
   }
 
   Future<void> _trashCloudSelection() async {

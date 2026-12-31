@@ -14,17 +14,50 @@ Future<void> showCloudShareSheet(
   BuildContext context, {
   required AppController controller,
   required RDriveNode node,
+  List<String>? nodeIds,
 }) {
   return showRDriveSheet<void>(context, heightFactor: 0.82, (sheetContext) {
-    return _CloudShareSheet(controller: controller, node: node);
+    return _CloudShareSheet(
+      controller: controller,
+      node: nodeIds == null ? node : null,
+      nodeIds: nodeIds,
+      name: nodeIds == null ? node.name : '${nodeIds.length} 项',
+    );
   });
 }
 
+Future<void> showAlbumShareSheet(
+  BuildContext context, {
+  required AppController controller,
+  required String collectionId,
+  required String name,
+}) {
+  return showRDriveSheet<void>(
+    context,
+    heightFactor: 0.82,
+    (_) => _CloudShareSheet(
+      controller: controller,
+      collectionId: collectionId,
+      name: name,
+    ),
+  );
+}
+
 class _CloudShareSheet extends StatefulWidget {
-  const _CloudShareSheet({required this.controller, required this.node});
+  const _CloudShareSheet({
+    required this.controller,
+    required this.name,
+    this.node,
+    this.nodeIds,
+    this.collectionId,
+  });
 
   final AppController controller;
-  final RDriveNode node;
+  final RDriveNode? node;
+  final String name;
+  final List<String>? nodeIds;
+  final String? collectionId;
+  bool get isFolder => node?.isFolder ?? false;
 
   @override
   State<_CloudShareSheet> createState() => _CloudShareSheetState();
@@ -70,7 +103,9 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
           ? null
           : DateTime.now().toUtc().add(Duration(hours: hours));
       final link = await widget.controller.api.createShare(
-        nodeId: widget.node.id,
+        nodeId: widget.node?.id,
+        nodeIds: widget.nodeIds,
+        collectionId: widget.collectionId,
         password: _passwordController.text,
         expiresAt: expiresAt,
         maxDownloads: maxDownloads,
@@ -114,7 +149,7 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
     try {
       await SystemShareService.shareText(
         text: url,
-        title: widget.node.name,
+        title: widget.name,
         origin: SystemShareService.originOf(buttonContext),
       );
     } catch (error) {
@@ -143,10 +178,21 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
       children: [
         _ShareHeader(
           icon: PhosphorIconsRegular.shareFat,
-          title: '分享文件',
-          subtitle: widget.node.name,
+          title: widget.collectionId != null
+              ? '分享相册'
+              : widget.isFolder
+              ? '分享文件夹'
+              : '分享文件',
+          subtitle: widget.name,
           onClose: () => Navigator.of(context).pop(),
         ),
+        if (widget.isFolder) ...[
+          const SizedBox(height: 12),
+          Text(
+            '链接持有者也能看到此目录以后新增的文件。',
+            style: TextStyle(color: colors.mutedForeground, fontSize: 13),
+          ),
+        ],
         const SizedBox(height: 20),
         const _ShareFieldLabel(label: '访问密码', trailing: '可选'),
         const SizedBox(height: 7),
@@ -239,9 +285,7 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
         _ShareHeader(
           icon: PhosphorIconsRegular.checkCircle,
           title: '分享链接已就绪',
-          subtitle: link.targetName.isNotEmpty
-              ? link.targetName
-              : widget.node.name,
+          subtitle: link.targetName.isNotEmpty ? link.targetName : widget.name,
           onClose: () => Navigator.of(context).pop(),
         ),
         const SizedBox(height: 20),

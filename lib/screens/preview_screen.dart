@@ -95,7 +95,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
   }
 
   void _onTransfersChanged() {
-    if (_localPath != null || !mounted) return;
+    if (widget.vault || _localPath != null || !mounted) return;
     final task = _controller.transfers.taskForNode(
       _node.id,
       TransferKind.download,

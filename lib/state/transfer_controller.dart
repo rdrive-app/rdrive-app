@@ -8,6 +8,7 @@ import '../data/api_client.dart';
 import '../data/local_database.dart';
 import '../data/models.dart';
 import '../data/repositories.dart';
+import '../services/share_intent_service.dart';
 
 class _TransferStop implements Exception {
   const _TransferStop(this.reason);
@@ -199,20 +200,28 @@ class TransferController extends ChangeNotifier {
     return task;
   }
 
-  Future<TransferTask?> enqueueDownload(RDriveNode node) async {
-    if (await offline.offlineForNode(node.id) != null) return null;
+  Future<TransferTask?> enqueueDownload(
+    RDriveNode node, {
+    bool refresh = false,
+  }) async {
+    final generation = _generation;
+    final previous = await offline.offlineForNode(node.id);
+    if (!refresh && previous != null) return null;
+    final now = _now();
+    final id = 'd_${now}_${_idCounter++}';
+    final target = await offline.pathForNode(node, id);
+    _checkStop(id, generation);
     for (final task in _tasks) {
       if (task.kind == TransferKind.download &&
           task.nodeId == node.id &&
           task.status != TransferStatus.completed &&
           task.status != TransferStatus.conflict) {
+        if (refresh) await retryTask(task.id);
         return task;
       }
     }
-    final target = await offline.pathForNode(node);
-    final now = _now();
     final task = TransferTask(
-      id: 'd_${now}_${_idCounter++}',
+      id: id,
       kind: TransferKind.download,
       nodeId: node.id,
       name: node.name,
@@ -234,9 +243,14 @@ class TransferController extends ChangeNotifier {
       createdAt: now,
       updatedAt: now,
     );
-    await db.upsertTransfer(task);
-    if (_disposed) return task;
     _tasks.insert(0, task);
+    try {
+      await db.upsertTransfer(task);
+    } catch (_) {
+      _tasks.remove(task);
+      rethrow;
+    }
+    if (_disposed || generation != _generation) return task;
     _notify(force: true);
     _pump();
     return task;
@@ -433,6 +447,7 @@ class TransferController extends ChangeNotifier {
     } catch (error) {
       await _fail(task, '传输失败：$error', generation: generation);
     } finally {
+      if (task.kind == TransferKind.download) offline.release(task.id);
       _running.remove(task.id);
       _signals.remove(task.id);
       _notify(force: true);
@@ -716,6 +731,9 @@ class TransferController extends ChangeNotifier {
     task.updatedAt = _now();
     await _persist(task, generation: generation);
     if (generation != _generation) return;
+    if (task.localPath.contains('/shared_inbox/')) {
+      await ShareIntentService.finish(task.localPath, discard: true);
+    }
     _settleWaiters(task);
     _dataVersion++;
   }
@@ -731,11 +749,25 @@ class TransferController extends ChangeNotifier {
     await _persist(task);
     _notify(force: true);
 
+    final previous = await offline.offlineForNode(nodeId);
+    _checkStop(task.id, generation);
+    final original = await offline.cloudOriginal(nodeId);
+    final checksum = original.checksum;
+    _checkStop(task.id, generation);
+    if (task.contentSha256 != checksum) {
+      final part = File('${task.localPath}.part');
+      if (await part.exists()) await part.delete();
+      task.contentSha256 = checksum;
+      await _persist(task, generation: generation);
+    }
+    _checkStop(task.id, generation);
+    await offline.reserve(task, original.size, previous);
+    _checkStop(task.id, generation);
     var lastPersist = DateTime.now();
-    await api.downloadNodeToFile(
+    final size = await api.downloadNodeToFile(
       nodeId: nodeId,
       targetPath: task.localPath,
-      expectedSize: task.sizeBytes,
+      expectedSize: original.size,
       shouldStop: () => _signalFor(task.id, generation) != null,
       onProgress: (received, total) {
         task.transferredBytes = received;
@@ -752,15 +784,19 @@ class TransferController extends ChangeNotifier {
     );
     _checkStop(task.id, generation);
 
-    final size = task.sizeBytes > 0 ? task.sizeBytes : task.transferredBytes;
-    task.status = TransferStatus.completed;
-    task.progress = 1;
-    task.transferredBytes = size;
-    task.error = null;
-    task.updatedAt = _now();
-    await _persist(task, generation: generation);
+    final downloaded = File(task.localPath);
+    final actual = await sha256File(
+      downloaded,
+      stopped: () => _signalFor(task.id, generation) != null,
+    );
+    if (size != original.size || actual != checksum) {
+      await downloaded.delete();
+      throw const ApiException(409, 'checksum_mismatch', '原件校验失败，请重试');
+    }
     _checkStop(task.id, generation);
     await offline.saveOffline(
+      previous: previous,
+      checksum: actual,
       node: RDriveNode(
         id: nodeId,
         parentId: task.parentId,
@@ -775,6 +811,12 @@ class TransferController extends ChangeNotifier {
       ),
       localPath: task.localPath,
     );
+    task.status = TransferStatus.completed;
+    task.progress = 1;
+    task.transferredBytes = size;
+    task.error = null;
+    task.updatedAt = _now();
+    await _persist(task, generation: generation);
     _settleWaiters(task);
     _dataVersion++;
   }
@@ -795,6 +837,10 @@ class TransferController extends ChangeNotifier {
   }
 
   Future<void> _cleanupAndRemove(TransferTask task) async {
+    if (task.kind == TransferKind.upload &&
+        task.localPath.contains('/shared_inbox/')) {
+      await ShareIntentService.finish(task.localPath, discard: true);
+    }
     _signals.remove(task.id);
     _policies.remove(task.id);
     _checksums.remove(task.id);

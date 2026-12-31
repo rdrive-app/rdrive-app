@@ -1260,20 +1260,50 @@ class ApiClient {
     return data;
   }
 
+  Future<List<RDriveShareLink>> listShares() async {
+    final data = _map(await _request('GET', '/api/v1/shares'));
+    return (data['items'] as List)
+        .map((item) => RDriveShareLink.fromJson(_map(item)))
+        .toList();
+  }
+
+  Future<RDriveShareLink> changeSharePassword(
+    String id,
+    String? password,
+  ) async {
+    if (password != null && password.trim().isEmpty) {
+      throw const ApiException(400, 'invalid_password', '请输入访问密码');
+    }
+    final data = await _request(
+      'PUT',
+      '/api/v1/shares/${Uri.encodeComponent(id)}/password',
+      body: {'password': password},
+    );
+    return RDriveShareLink.fromJson(_map(data));
+  }
+
   Future<RDriveShareLink> createShare({
-    required String nodeId,
+    String? nodeId,
+    List<String>? nodeIds,
+    String? collectionId,
     String? password,
     DateTime? expiresAt,
     int? maxViews,
     int? maxDownloads,
   }) async {
+    if ([nodeId, nodeIds, collectionId].whereType<Object>().length != 1 ||
+        (nodeIds != null && nodeIds.isEmpty)) {
+      throw ArgumentError('Expected one non-empty share target');
+    }
     final normalizedPassword = password?.trim();
     final data = _map(
       await _request(
         'POST',
         '/api/v1/shares',
         body: {
-          'node_id': nodeId,
+          'node_id': ?nodeId,
+          'node_ids': ?nodeIds,
+          'collection_id': ?collectionId,
           'password': normalizedPassword == null || normalizedPassword.isEmpty
               ? null
               : normalizedPassword,
@@ -1290,7 +1320,7 @@ class ApiClient {
   String shareUrl(String token) => uri('/s/$token').toString();
 
   Future<void> revokeShare(String shareId) async {
-    await _request('DELETE', '/api/v1/shares/$shareId');
+    await _request('DELETE', '/api/v1/shares/${Uri.encodeComponent(shareId)}');
   }
 
   void dispose() => _client.close();

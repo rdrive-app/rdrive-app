@@ -1239,13 +1239,14 @@ Future<T?> showRDriveSheet<T>(
   BuildContext context,
   WidgetBuilder builder, {
   double heightFactor = 0.86,
+  bool dismissible = true,
 }) {
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    isDismissible: true,
-    enableDrag: true,
+    isDismissible: dismissible,
+    enableDrag: dismissible,
     backgroundColor: Colors.transparent,
     barrierColor: Colors.black.withValues(alpha: 0.42),
     builder: (sheetContext) {
