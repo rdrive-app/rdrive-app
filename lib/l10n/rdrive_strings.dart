@@ -190,6 +190,21 @@ final List<_TranslationRule> _patterns = [
     (match) => 'Uploaded ${_plural(int.parse(match.group(1)!), 'image')}',
   ),
   _TranslationRule(
+    RegExp(r'^([\s\S]+)\n(V\d+ · [^\n]+)\n\n此版本将成为云端当前版本，离线副本不会自动替换。$'),
+    (match) =>
+        '${match.group(1)}\n${match.group(2)}\n\nThis will become the current cloud version. Offline copies will not be replaced automatically.',
+  ),
+  _TranslationRule(
+    RegExp(r'^撤销(设备|会话)「(.*)」$', dotAll: true),
+    (match) =>
+        'Revoke ${match.group(1) == '设备' ? 'device' : 'session'} “${match.group(2)}”',
+  ),
+  _TranslationRule(
+    RegExp(r'^「(.+)」将被永久删除，且无法恢复。$', dotAll: true),
+    (match) =>
+        '“${match.group(1)}” will be permanently deleted. This cannot be undone.',
+  ),
+  _TranslationRule(
     RegExp(r'^已永久删除 (\d+) 个项目$'),
     (match) =>
         'Permanently deleted ${_plural(int.parse(match.group(1)!), 'item')}',

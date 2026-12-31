@@ -42,8 +42,83 @@ class RDriveUser {
   };
 }
 
+enum AccessKind {
+  session('/api/v1/auth/sessions'),
+  device('/api/v1/devices');
+
+  const AccessKind(this.path);
+  final String path;
+}
+
+class RDriveAccess {
+  const RDriveAccess._(
+    this.kind,
+    this.id,
+    this.name,
+    this.lastSeen,
+    this.current,
+    this.enabled,
+    this.details,
+  );
+
+  final AccessKind kind;
+  final String id;
+  final String name;
+  final String? lastSeen;
+  final bool current;
+  final bool enabled;
+  final String details;
+
+  factory RDriveAccess.fromJson(AccessKind kind, Map<String, dynamic> json) {
+    final device = kind == AccessKind.device;
+    return RDriveAccess._(
+      kind,
+      json['id'] as String,
+      json[device ? 'name' : 'client_name'] as String,
+      json['last_seen_at'] as String?,
+      !device && json['current'] != false,
+      !device || json['status'] == 'active',
+      device
+          ? [
+              json['platform'],
+              json['app_version'],
+            ].whereType<String>().where((value) => value.isNotEmpty).join(' · ')
+          : '',
+    );
+  }
+}
+
+class RDriveFileVersion {
+  const RDriveFileVersion({
+    required this.id,
+    required this.nodeId,
+    required this.number,
+    required this.sizeBytes,
+    required this.createdAt,
+    required this.current,
+  });
+
+  final String id;
+  final String nodeId;
+  final int number;
+  final int sizeBytes;
+  final String createdAt;
+  final bool current;
+
+  factory RDriveFileVersion.fromJson(Map<String, dynamic> json) =>
+      RDriveFileVersion(
+        id: json['id'] as String,
+        nodeId: json['node_id'] as String,
+        number: json['version'] as int,
+        sizeBytes: json['size_bytes'] as int,
+        createdAt: json['created_at'] as String,
+        current: json['current'] == true,
+      );
+}
+
 class RDriveNode {
   const RDriveNode({
+    this.path = '',
     required this.id,
     required this.parentId,
     required this.name,
@@ -69,8 +144,10 @@ class RDriveNode {
 
   bool get isFolder => kind == 'folder';
 
+  final String path;
   factory RDriveNode.fromJson(Map<String, dynamic> json) {
     return RDriveNode(
+      path: json['path'] as String? ?? '',
       id: json['id'] as String? ?? '',
       parentId: json['parent_id'] as String?,
       name: json['name'] as String? ?? '未命名',
@@ -1000,6 +1077,8 @@ class TransferTask {
 
 class OfflineFile {
   const OfflineFile({
+    this.versionId,
+    this.versionNumber,
     this.checksum,
     required this.nodeId,
     required this.name,
@@ -1015,6 +1094,8 @@ class OfflineFile {
   final int sizeBytes;
   final String localPath;
   final int downloadedAt;
+  final String? versionId;
+  final int? versionNumber;
   final String? checksum;
 
   Map<String, dynamic> toMap() => {
@@ -1024,11 +1105,15 @@ class OfflineFile {
     'size_bytes': sizeBytes,
     'local_path': localPath,
     'downloaded_at': downloadedAt,
+    'version_id': versionId,
+    'version_number': versionNumber,
     'checksum': checksum,
   };
 
   factory OfflineFile.fromMap(Map<String, dynamic> map) {
     return OfflineFile(
+      versionId: map['version_id'] as String?,
+      versionNumber: map['version_number'] as int?,
       nodeId: map['node_id'] as String,
       name: map['name'] as String? ?? '',
       mimeType: map['mime_type'] as String? ?? '',

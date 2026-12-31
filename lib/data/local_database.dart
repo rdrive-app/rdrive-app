@@ -121,7 +121,7 @@ class LocalDatabase {
     final path = p.join(await getDatabasesPath(), databaseName);
     final opened = await openDatabase(
       path,
-      version: 8,
+      version: 9,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE cached_nodes(
@@ -137,6 +137,8 @@ class LocalDatabase {
         await db.execute('''
           CREATE TABLE offline_files(
             node_id TEXT PRIMARY KEY,
+            version_id TEXT,
+            version_number INTEGER,
             checksum TEXT,
             name TEXT NOT NULL,
             mime_type TEXT NOT NULL,
@@ -232,6 +234,14 @@ class LocalDatabase {
         if (oldVersion < 8) {
           await db.execute(
             'ALTER TABLE offline_files ADD COLUMN checksum TEXT',
+          );
+        }
+        if (oldVersion < 9) {
+          await db.execute(
+            'ALTER TABLE offline_files ADD COLUMN version_id TEXT',
+          );
+          await db.execute(
+            'ALTER TABLE offline_files ADD COLUMN version_number INTEGER',
           );
         }
       },

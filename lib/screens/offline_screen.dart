@@ -4,6 +4,7 @@ import 'package:rdrive_app/widgets/rdrive_material.dart';
 
 import '../data/models.dart';
 import '../data/api_client.dart';
+import '../l10n/rdrive_strings.dart';
 import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
@@ -175,7 +176,7 @@ class _OfflineScreenState extends State<OfflineScreen> {
             kind: 'file',
             sizeBytes: file.sizeBytes,
             mimeType: file.mimeType,
-            version: 0,
+            version: file.versionNumber ?? 0,
             inTrash: false,
             createdAt: '',
             updatedAt: '',
@@ -282,6 +283,9 @@ class _OfflineScreenState extends State<OfflineScreen> {
               itemCount: _files.length,
               itemBuilder: (context, index) {
                 final file = _files[index];
+                final version = file.versionNumber == null
+                    ? RDriveStrings.translate('版本未知')
+                    : 'V${file.versionNumber}';
                 final date = formatDateTime(
                   DateTime.fromMillisecondsSinceEpoch(file.downloadedAt)
                       .toIso8601String(),
@@ -312,7 +316,8 @@ class _OfflineScreenState extends State<OfflineScreen> {
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              '${formatBytes(file.sizeBytes)} · $date',
+                              '$version · ${formatBytes(file.sizeBytes)} · $date',
+                              localize: false,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

@@ -273,6 +273,9 @@ void main() {
       });
       db.pinned = legacy;
       expect(legacy.checksum, isNull);
+      expect(legacy.versionNumber, isNull);
+      expect(legacy.versionId, isNull);
+      var remoteId = 'original-v7';
       var body = 'bad';
       final digest = sha256.convert(utf8.encode('new')).toString();
       final api = ApiClient(
@@ -281,12 +284,32 @@ void main() {
             return http.Response(
               jsonEncode({
                 'node_id': 'node',
+                'version_id': remoteId,
                 'size_bytes': 3,
                 'checksum_sha256': digest,
               }),
               200,
             );
           }
+          if (request.url.path.endsWith('/versions')) {
+            return http.Response(
+              jsonEncode({
+                'items': [
+                  for (final number in [8, 7])
+                    {
+                      'node_id': 'node',
+                      'id': 'original-v$number',
+                      'version': number,
+                      'size_bytes': 3,
+                      'created_at': '2026-01-01T00:00:00Z',
+                      'current': number == 8,
+                    },
+                ],
+              }),
+              200,
+            );
+          }
+          expect(request.url.path, endsWith('/versions/original-v7/content'));
           return http.Response(body, 200);
         }),
       )..configure(baseUrl: 'https://drive.test', token: 'token');
@@ -309,6 +332,7 @@ void main() {
       );
       expect(await old.readAsString(), 'old');
       expect(db.pinned?.localPath, old.path);
+      expect(db.pinned?.versionNumber, isNull);
       body = 'new';
       await controller.retryTask(task.id);
       expect(
@@ -317,7 +341,12 @@ void main() {
       );
       expect(await File(db.pinned!.localPath).readAsString(), 'new');
       expect(db.pinned!.checksum, digest);
+      expect(db.pinned!.versionId, 'original-v7');
+      expect(db.pinned!.versionNumber, 7);
       expect(await offline.hasUpdate(db.pinned!), isFalse);
+      remoteId = 'original-v8';
+      expect(await offline.hasUpdate(db.pinned!), isTrue);
+      expect(db.pinned!.versionNumber, 7);
       expect(await old.exists(), isFalse);
     },
   );

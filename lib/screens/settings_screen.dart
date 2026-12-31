@@ -15,6 +15,7 @@ import '../theme/rdrive_icons.dart';
 import '../utils/formatters.dart';
 import '../widgets/rdrive_sheets.dart';
 import '../widgets/rdrive_ui.dart';
+import 'account_security_screen.dart';
 import 'avatar_crop_screen.dart';
 import 'backup_guide_screen.dart';
 import 'endpoint_settings_screen.dart';
@@ -23,6 +24,7 @@ import 'sync_center_screen.dart';
 import 'space_scan_screen.dart';
 
 enum _Section {
+  security('账户与安全', PhosphorIconsRegular.shieldCheck),
   general('通用设置', PhosphorIconsRegular.gearSix),
   network('网络设置', PhosphorIconsRegular.link),
   sync('同步设置', PhosphorIconsRegular.arrowClockwise),
@@ -48,6 +50,14 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   void _openSection(_Section section) {
+    if (section == _Section.security) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => AccountSecurityScreen(controller: _controller),
+        ),
+      );
+      return;
+    }
     if (section == _Section.network) {
       unawaited(_openEndpoints());
       return;
@@ -471,7 +481,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               final confirmed = await showConfirmDialog(
                                 context,
                                 title: '退出登录',
-                                message: '正在进行的传输将停止，离线缓存会保留。',
+                                message: '退出本机登录并停止传输，保留离线缓存。其他会话和配对设备不受影响。',
                                 confirmLabel: '退出登录',
                                 destructive: true,
                               );

@@ -21,9 +21,16 @@ class DeviceDownloadService {
   Future<DeviceDownloadResult?> saveRemoteNode({
     required ApiClient api,
     required RDriveNode node,
+    RDriveFileVersion? version,
     bool vault = false,
     void Function(double progress)? onProgress,
   }) async {
+    if (version != null && (vault || version.nodeId != node.id)) {
+      throw ArgumentError('Invalid file version');
+    }
+    final session = api.token;
+    final server = api.baseUrl;
+    bool changed() => session != api.token || server != api.baseUrl;
     final temporaryDirectory = await getTemporaryDirectory();
     final targetDirectory = Directory(
       p.join(temporaryDirectory.path, 'rdrive-downloads'),
@@ -31,16 +38,22 @@ class DeviceDownloadService {
     if (!await targetDirectory.exists()) {
       await targetDirectory.create(recursive: true);
     }
-    final safeName = _safeFileName(node.name);
+    final name = _safeFileName(node.name);
+    final safeName = version == null
+        ? name
+        : '${p.basenameWithoutExtension(name)}-v${version.number}${p.extension(name)}';
     final temporaryPath = p.join(
       targetDirectory.path,
       '${DateTime.now().microsecondsSinceEpoch}-$safeName',
     );
     try {
+      if (changed()) throw const DownloadInterrupted();
       await api.downloadNodeToFile(
         nodeId: node.id,
+        version: version,
+        shouldStop: changed,
         targetPath: temporaryPath,
-        expectedSize: node.sizeBytes,
+        expectedSize: version?.sizeBytes ?? node.sizeBytes,
         vault: vault,
         onProgress: (received, total) {
           if (total <= 0) return;
@@ -48,8 +61,17 @@ class DeviceDownloadService {
         },
       );
       final temporaryFile = File(temporaryPath);
+      if (changed()) throw const DownloadInterrupted();
       return await saveLocalFile(file: temporaryFile, name: safeName);
     } finally {
+      final partial = File('$temporaryPath.part');
+      if (await partial.exists()) {
+        try {
+          await partial.delete();
+        } on FileSystemException {
+          // Cleanup is best effort.
+        }
+      }
       final temporaryFile = File(temporaryPath);
       if (await temporaryFile.exists()) {
         try {

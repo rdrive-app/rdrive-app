@@ -15,11 +15,13 @@ import '../utils/source_identity.dart';
 
 class FileListResult {
   const FileListResult({
+    this.cursor,
     required this.nodes,
     this.fromCache = false,
     this.notice,
   });
 
+  final String? cursor;
   final List<RDriveNode> nodes;
   final bool fromCache;
   final String? notice;
@@ -33,13 +35,31 @@ class FileRepository {
 
   static const _rootKey = '__root__';
 
-  Future<FileListResult> listNodes({String? parentId, String? query}) async {
+  Future<FileListResult> listNodes({
+    String? parentId,
+    String? query,
+    bool paged = false,
+    String? cursor,
+    List<RDriveNode> previous = const [],
+  }) async {
     final trimmed = query?.trim() ?? '';
     final cacheable = trimmed.isEmpty;
     final key = parentId ?? _rootKey;
     final token = api.token;
     final baseUrl = api.baseUrl;
     try {
+      if (paged && cacheable) {
+        final page = await api.nodePage(parentId: parentId, cursor: cursor);
+        final nodes = {
+          for (final node in [...previous, ...page.nodes]) node.id: node,
+        }.values.toList();
+        if (page.cursor == null &&
+            api.token == token &&
+            api.baseUrl == baseUrl) {
+          unawaited(db.upsertCachedNodes(key, nodes));
+        }
+        return FileListResult(nodes: nodes, cursor: page.cursor);
+      }
       final nodes = await api.listNodes(
         parentId: cacheable ? parentId : null,
         query: trimmed.isEmpty ? null : trimmed,
@@ -50,7 +70,7 @@ class FileRepository {
       return FileListResult(nodes: nodes);
     } on ApiException catch (error) {
       if (api.token != token || api.baseUrl != baseUrl) rethrow;
-      if (cacheable && !error.isUnauthorized) {
+      if (cacheable && cursor == null && !error.isUnauthorized) {
         final cached = await db.cachedNodes(key);
         if (cached.isNotEmpty) {
           return FileListResult(
@@ -251,7 +271,9 @@ class OfflineRepository {
     );
   }
 
-  Future<({String checksum, int size})> cloudOriginal(String nodeId) async {
+  Future<({String checksum, int size, String? versionId})> cloudOriginal(
+    String nodeId,
+  ) async {
     final info = await api.originalInfo(nodeId);
     final checksum = info['checksum_sha256'];
     final size = info['size_bytes'];
@@ -262,11 +284,45 @@ class OfflineRepository {
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(checksum)) {
       throw const ApiException(422, 'invalid_checksum', '原件信息不完整');
     }
-    return (checksum: checksum, size: size);
+    final id = info['version_id'];
+    return (
+      checksum: checksum,
+      size: size,
+      versionId: id is String && id.isNotEmpty ? id : null,
+    );
+  }
+
+  Future<RDriveFileVersion?> resolveVersion(
+    String nodeId,
+    String? id,
+    int size,
+  ) async {
+    if (id == null) return null;
+    try {
+      final versions = await api.fileVersions(nodeId);
+      return versions
+          .where(
+            (item) =>
+                item.id == id && item.sizeBytes == size && item.number > 0,
+          )
+          .singleOrNull;
+    } on ApiException catch (error) {
+      if (error.isUnauthorized) rethrow;
+      return null;
+    } on TypeError {
+      return null;
+    } on FormatException {
+      return null;
+    }
   }
 
   Future<bool> hasUpdate(OfflineFile file) async {
     final remote = await cloudOriginal(file.nodeId);
+    if (file.versionId != null &&
+        remote.versionId != null &&
+        file.versionId != remote.versionId) {
+      return true;
+    }
     final local = File(file.localPath);
     if (remote.size != file.sizeBytes ||
         await local.length() != file.sizeBytes) {
@@ -300,12 +356,15 @@ class OfflineRepository {
 
   Future<void> saveOffline({
     required RDriveNode node,
+    required String? versionId,
     required String localPath,
     required String checksum,
     required OfflineFile? previous,
   }) async {
     final saved = await db.publishOffline(
       OfflineFile(
+        versionId: versionId,
+        versionNumber: node.version > 0 ? node.version : null,
         checksum: checksum,
         nodeId: node.id,
         name: node.name,

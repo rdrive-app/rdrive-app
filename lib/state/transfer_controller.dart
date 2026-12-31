@@ -763,9 +763,16 @@ class TransferController extends ChangeNotifier {
     _checkStop(task.id, generation);
     await offline.reserve(task, original.size, previous);
     _checkStop(task.id, generation);
+    final version = await offline.resolveVersion(
+      nodeId,
+      original.versionId,
+      original.size,
+    );
+    _checkStop(task.id, generation);
     var lastPersist = DateTime.now();
     final size = await api.downloadNodeToFile(
       nodeId: nodeId,
+      version: version,
       targetPath: task.localPath,
       expectedSize: original.size,
       shouldStop: () => _signalFor(task.id, generation) != null,
@@ -795,6 +802,7 @@ class TransferController extends ChangeNotifier {
     }
     _checkStop(task.id, generation);
     await offline.saveOffline(
+      versionId: original.versionId,
       previous: previous,
       checksum: actual,
       node: RDriveNode(
@@ -804,7 +812,7 @@ class TransferController extends ChangeNotifier {
         kind: 'file',
         sizeBytes: size,
         mimeType: task.mimeType,
-        version: 0,
+        version: version?.number ?? 0,
         inTrash: false,
         createdAt: '',
         updatedAt: '',

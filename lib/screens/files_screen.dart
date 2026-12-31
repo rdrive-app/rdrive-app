@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -16,12 +17,135 @@ import '../widgets/rdrive_file_icon.dart';
 import '../widgets/rdrive_live_badge.dart';
 import '../widgets/rdrive_sheets.dart';
 import '../widgets/rdrive_share_sheet.dart';
+import 'batch_destination_screen.dart';
+import 'file_versions_screen.dart';
 import 'shares_screen.dart';
+import 'trash_screen.dart';
 import '../widgets/rdrive_ui.dart';
 import '../widgets/media_trash_sheet.dart';
 import 'preview_screen.dart';
 import 'offline_screen.dart';
 import 'vault_screen.dart';
+
+class _LocatedFiles extends StatefulWidget {
+  const _LocatedFiles(this.controller, this.recent);
+  final AppController controller;
+  final bool recent;
+  @override
+  State<_LocatedFiles> createState() => _LocatedFilesState();
+}
+
+class _LocatedFilesState extends State<_LocatedFiles> {
+  late final session = widget.controller.api.token;
+  final nodes = <String, RDriveNode>{};
+  String? cursor;
+  bool busy = false;
+  bool failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load({bool more = false, RDriveNode? remove}) async {
+    final api = widget.controller.api;
+    if (busy || session != api.token) return;
+    setState(() => busy = true);
+    try {
+      if (remove != null) {
+        await api.setFavorite(remove.id, false);
+        if (!mounted || session != api.token) return;
+        nodes.remove(remove.id);
+      }
+      final page = await api.nodePage(
+        recent: widget.recent,
+        favorites: !widget.recent,
+        cursor: more ? cursor : null,
+      );
+      if (!mounted || session != api.token) return;
+      if (!more) nodes.clear();
+      for (final node in page.nodes) {
+        nodes[node.id] = node;
+      }
+      cursor = page.cursor;
+      failed = false;
+    } catch (error) {
+      if (!mounted || session != api.token) return;
+      failed = true;
+      if (error is ApiException && error.isUnauthorized) {
+        widget.controller.handleUnauthorized();
+      } else {
+        showRDriveToast(
+          context,
+          error is ApiException ? error.message : '操作失败',
+          error: true,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = nodes.values.toList();
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.recent ? '最近访问' : '收藏')),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView.builder(
+            physics: const AlwaysScrollableScrollPhysics(),
+            itemCount: items.length + 1,
+            itemBuilder: (context, index) {
+              if (index == items.length) {
+                if (busy) return const LinearProgressIndicator();
+                if (failed || cursor != null) {
+                  return TextButton(
+                    onPressed: () => _load(more: !failed),
+                    child: Text(failed ? '重试' : '加载更多'),
+                  );
+                }
+                return items.isEmpty
+                    ? const Center(child: Text('暂无文件'))
+                    : const SizedBox.shrink();
+              }
+              final node = items[index];
+              return ListTile(
+                leading: Icon(
+                  node.isFolder
+                      ? PhosphorIconsRegular.folder
+                      : PhosphorIconsRegular.file,
+                ),
+                title: Text(
+                  node.name,
+                  localize: false,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  node.path,
+                  localize: false,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => Navigator.pop(context, node),
+                trailing: widget.recent
+                    ? null
+                    : IconButton(
+                        tooltip: '取消收藏',
+                        icon: const Icon(Icons.star_rounded),
+                        onPressed: busy ? null : () => _load(remove: node),
+                      ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _Crumb {
   const _Crumb(this.id, this.name);
@@ -47,6 +171,79 @@ class FilesScreen extends StatefulWidget {
 }
 
 class _FilesScreenState extends State<FilesScreen> {
+  final _selected = <String, RDriveDisplayNode>{};
+  Map<String, RDriveNode> get _sources => {
+    for (final entry in _selected.values) entry.node.id: entry.node,
+    for (final motion
+        in _selected.values
+            .map((entry) => entry.motionNode)
+            .whereType<RDriveNode>())
+      motion.id: motion,
+  };
+
+  void _toggleEntry(RDriveDisplayNode entry) {
+    final id = entry.node.id;
+    final ids = {..._sources.keys, id, ?entry.motionNode?.id};
+    if (!_selected.containsKey(id) && ids.length > 200) {
+      showRDriveToast(context, '单次最多选择 200 项', error: true);
+      return;
+    }
+    setState(() {
+      if (_selected.remove(id) == null) _selected[id] = entry;
+    });
+  }
+
+  Future<void> _transferSelection(bool copy) async {
+    final session = _controller.api.token;
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => BatchDestinationScreen(
+          api: _controller.api,
+          nodes: _sources.values.toList(),
+          copy: copy,
+        ),
+      ),
+    );
+    if (!mounted || session != _controller.api.token || changed != true) return;
+    setState(_selected.clear);
+    await _refresh();
+  }
+
+  Widget _selectable(RDriveDisplayNode entry, Widget tile) {
+    if (_selected.isEmpty) return tile;
+    final selected = _selected.containsKey(entry.node.id);
+    return Stack(
+      children: [
+        IgnorePointer(child: tile),
+        Positioned.fill(
+          child: Material(
+            color: selected
+                ? RDriveColors.of(context).primary.withValues(alpha: 0.10)
+                : Colors.transparent,
+            child: InkWell(
+              onTap: () => _toggleEntry(entry),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: Icon(
+                    selected
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    color: RDriveColors.of(context).primary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String? _cursor;
+  List<RDriveMediaAsset> _folderMedia = [];
+  List<RDriveNode> _loadedNodes = [];
   final List<RDriveDisplayNode> _entries = [];
   final List<_Crumb> _crumbs = [];
   final _searchController = TextEditingController();
@@ -129,7 +326,9 @@ class _FilesScreenState extends State<FilesScreen> {
     }
   }
 
-  Future<void> _load({bool silent = false}) async {
+  Future<void> _load({bool silent = false, bool more = false}) async {
+    if (more && (_cursor == null || _loading || _searching)) return;
+    if (!more) _cursor = null;
     if (_searching && _query.trim().isEmpty) return;
     final seq = ++_requestSeq;
     if (!silent) {
@@ -140,12 +339,17 @@ class _FilesScreenState extends State<FilesScreen> {
     }
     try {
       final filesFuture = _controller.files.listNodes(
+        paged: true,
+        cursor: more ? _cursor : null,
+        previous: more ? _loadedNodes : const [],
         parentId: _currentFolderId,
         query: _searching ? _query.trim() : null,
       );
-      final mediaFuture = _controller.media.listMedia().catchError(
-        (_) => const <RDriveMediaAsset>[],
-      );
+      final mediaFuture = more
+          ? Future.value(_folderMedia)
+          : _controller.media.listMedia().catchError(
+              (_) => const <RDriveMediaAsset>[],
+            );
       final result = await filesFuture;
       final mediaAssets = await mediaFuture;
       if (!mounted || seq != _requestSeq) return;
@@ -156,6 +360,9 @@ class _FilesScreenState extends State<FilesScreen> {
         });
       final grouped = groupLivePhotoNodes(sorted, mediaAssets);
       setState(() {
+        _cursor = result.cursor;
+        _folderMedia = mediaAssets;
+        _loadedNodes = result.nodes;
         _entries
           ..clear()
           ..addAll(grouped);
@@ -195,6 +402,36 @@ class _FilesScreenState extends State<FilesScreen> {
       _fetchOfflineIds(),
       _controller.refreshUser(),
     ]);
+  }
+
+  Future<void> _favorite(RDriveNode node) async {
+    final session = _controller.api.token;
+    try {
+      await _controller.api.setFavorite(node.id, true);
+      if (mounted && session == _controller.api.token) {
+        showRDriveToast(context, '已收藏');
+      }
+    } on ApiException catch (error) {
+      if (!mounted || session != _controller.api.token) return;
+      if (error.isUnauthorized) {
+        _controller.handleUnauthorized();
+      } else {
+        showRDriveToast(context, error.message, error: true);
+      }
+    }
+  }
+
+  Future<void> _browse(bool recent) async {
+    final session = _controller.api.token;
+    final node = await Navigator.of(context).push<RDriveNode>(
+      MaterialPageRoute(builder: (_) => _LocatedFiles(_controller, recent)),
+    );
+    if (!mounted || session != _controller.api.token || node == null) return;
+    if (node.isFolder) {
+      _openFolder(node);
+    } else {
+      await _openPreview(node);
+    }
   }
 
   void _openFolder(RDriveNode node) {
@@ -256,6 +493,8 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   void _enterSearch() {
+    _requestSeq++;
+    _cursor = null;
     setState(() {
       _searching = true;
       _query = '';
@@ -284,6 +523,8 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   void _onQueryChanged(String value) {
+    _requestSeq++;
+    _cursor = null;
     _debounce?.cancel();
     final trimmed = value.trim();
     setState(() {
@@ -398,7 +639,7 @@ class _FilesScreenState extends State<FilesScreen> {
     final confirmed = await showConfirmDialog(
       context,
       title: '移入回收站',
-      message: '「${node.name}」将移入回收站，可在 Web 端恢复。',
+      message: node.name,
       confirmLabel: '移入回收站',
       destructive: true,
     );
@@ -475,12 +716,24 @@ class _FilesScreenState extends State<FilesScreen> {
     }
   }
 
+  Future<void> _showVersions(RDriveNode node) async {
+    final session = _controller.api.token;
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => FileVersionsScreen(api: _controller.api, node: node),
+      ),
+    );
+    if (mounted && changed == true && session == _controller.api.token) {
+      await _refresh();
+    }
+  }
+
   void _showNodeActions(RDriveDisplayNode entry) {
     final node = entry.node;
     final offline = _offlineIds.contains(node.id);
     showRDriveSheet<void>(context, (sheetContext) {
       final colors = RDriveColors.of(sheetContext);
-      return Padding(
+      return SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -557,6 +810,36 @@ class _FilesScreenState extends State<FilesScreen> {
                 }
               },
             ),
+            _ActionTile(
+              icon: PhosphorIconsRegular.checkCircle,
+              label: '多选',
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _toggleEntry(entry);
+              },
+            ),
+            _ActionTile(
+              icon: Icons.star_border_rounded,
+              label: '添加收藏',
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _favorite(node);
+              },
+            ),
+            if (node.isFolder)
+              _ActionTile(
+                icon: PhosphorIconsRegular.uploadSimple,
+                label: '收集链接',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  showCloudShareSheet(
+                    context,
+                    controller: _controller,
+                    node: node,
+                    uploadOnly: true,
+                  );
+                },
+              ),
             if (node.isFolder)
               _ActionTile(
                 icon: PhosphorIconsRegular.link,
@@ -583,6 +866,15 @@ class _FilesScreenState extends State<FilesScreen> {
                   } else {
                     unawaited(_saveOffline(node));
                   }
+                },
+              ),
+            if (!node.isFolder)
+              _ActionTile(
+                icon: PhosphorIconsRegular.clock,
+                label: '历史版本',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_showVersions(node));
                 },
               ),
             if (!node.isFolder && offline)
@@ -640,10 +932,14 @@ class _FilesScreenState extends State<FilesScreen> {
   Widget build(BuildContext context) {
     final colors = RDriveColors.of(context);
     return PopScope<Object?>(
-      canPop: !widget.active || (_crumbs.isEmpty && !_searching),
+      canPop:
+          !widget.active ||
+          (_selected.isEmpty && _crumbs.isEmpty && !_searching),
       onPopInvokedWithResult: (didPop, result) {
         if (didPop || !widget.active) return;
-        if (_searching) {
+        if (_selected.isNotEmpty) {
+          setState(_selected.clear);
+        } else if (_searching) {
           _exitSearch();
         } else if (_crumbs.isNotEmpty) {
           _goBack();
@@ -651,8 +947,32 @@ class _FilesScreenState extends State<FilesScreen> {
       },
       child: Column(
         children: [
-          if (_searching) _buildSearchBar(colors) else _buildTopBar(colors),
-          if (!_searching) _buildBreadcrumbBar(colors),
+          if (_selected.isNotEmpty)
+            RDriveTopBar(
+              title: '${_selected.length}',
+              leading: RDriveIconButton(
+                icon: PhosphorIconsRegular.x,
+                onPressed: () => setState(_selected.clear),
+              ),
+              actions: [
+                RDriveButton(
+                  label: '移动',
+                  compact: true,
+                  variant: RDriveButtonVariant.ghost,
+                  onPressed: () => _transferSelection(false),
+                ),
+                RDriveButton(
+                  label: '复制',
+                  compact: true,
+                  onPressed: () => _transferSelection(true),
+                ),
+              ],
+            )
+          else if (_searching)
+            _buildSearchBar(colors)
+          else
+            _buildTopBar(colors),
+          if (!_searching && _selected.isEmpty) _buildBreadcrumbBar(colors),
           Expanded(child: _buildBody(colors)),
         ],
       ),
@@ -809,6 +1129,31 @@ class _FilesScreenState extends State<FilesScreen> {
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
+                    for (final recent in [true, false])
+                      RDriveButton(
+                        label: recent ? '最近访问' : '收藏',
+                        icon: recent
+                            ? PhosphorIconsRegular.clock
+                            : Icons.star_border_rounded,
+                        compact: true,
+                        variant: RDriveButtonVariant.ghost,
+                        onPressed: () => _browse(recent),
+                      ),
+                    RDriveButton(
+                      label: '回收站',
+                      icon: PhosphorIconsRegular.trash,
+                      compact: true,
+                      variant: RDriveButtonVariant.ghost,
+                      onPressed: () async {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                TrashScreen(controller: _controller),
+                          ),
+                        );
+                        if (mounted) await _load(silent: true);
+                      },
+                    ),
                     RDriveButton(
                       label: '我的分享',
                       icon: PhosphorIconsRegular.link,
@@ -952,12 +1297,15 @@ class _FilesScreenState extends State<FilesScreen> {
                 ),
                 delegate: SliverChildBuilderDelegate((context, index) {
                   final entry = _entries[index];
-                  return _NodeGridTile(
-                    api: _controller.api,
-                    entry: entry,
-                    isOffline: _offlineIds.contains(entry.node.id),
-                    onTap: () => _openEntry(entry),
-                    onLongPress: () => _showNodeActions(entry),
+                  return _selectable(
+                    entry,
+                    _NodeGridTile(
+                      api: _controller.api,
+                      entry: entry,
+                      isOffline: _offlineIds.contains(entry.node.id),
+                      onTap: () => _openEntry(entry),
+                      onLongPress: () => _showNodeActions(entry),
+                    ),
                   );
                 }, childCount: _entries.length),
               ),
@@ -968,17 +1316,29 @@ class _FilesScreenState extends State<FilesScreen> {
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate((context, index) {
                   final entry = _entries[index];
-                  return _NodeRow(
-                    first: index == 0,
-                    last: index == _entries.length - 1,
-                    api: _controller.api,
-                    entry: entry,
-                    isOffline: _offlineIds.contains(entry.node.id),
-                    onTap: () => _openEntry(entry),
-                    onLongPress: () => _showNodeActions(entry),
-                    onMore: () => _showNodeActions(entry),
+                  return _selectable(
+                    entry,
+                    _NodeRow(
+                      first: index == 0,
+                      last: index == _entries.length - 1,
+                      api: _controller.api,
+                      entry: entry,
+                      isOffline: _offlineIds.contains(entry.node.id),
+                      onTap: () => _openEntry(entry),
+                      onLongPress: () => _showNodeActions(entry),
+                      onMore: () => _showNodeActions(entry),
+                    ),
                   );
                 }, childCount: _entries.length),
+              ),
+            ),
+          if (_cursor != null && !_searching)
+            SliverToBoxAdapter(
+              child: Center(
+                child: TextButton(
+                  onPressed: _loading ? null : () => _load(more: true),
+                  child: Text(_loading ? '加载中' : '加载更多'),
+                ),
               ),
             ),
         ],

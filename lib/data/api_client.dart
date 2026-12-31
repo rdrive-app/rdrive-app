@@ -251,6 +251,23 @@ class ApiClient {
     );
   }
 
+  Future<List<RDriveAccess>> listAccess(AccessKind kind) async {
+    final data = _map(await _request('GET', kind.path));
+    return (data['items'] as List)
+        .map((raw) => RDriveAccess.fromJson(kind, _map(raw)))
+        .toList();
+  }
+
+  Future<void> revokeAccess(RDriveAccess item) async {
+    if (item.current || !item.enabled || item.id.isEmpty) {
+      throw ArgumentError('Invalid revocation target');
+    }
+    await _request(
+      'DELETE',
+      '${item.kind.path}/${Uri.encodeComponent(item.id)}',
+    );
+  }
+
   Future<void> logout() async {
     await _request('POST', '/api/v1/auth/logout');
   }
@@ -334,6 +351,37 @@ class ApiClient {
         '/api/v1/devices/register',
         body: {'name': name, 'platform': platform, 'app_version': appVersion},
       ),
+    );
+  }
+
+  Future<({List<RDriveNode> nodes, String? cursor})> nodePage({
+    String? parentId,
+    String? cursor,
+    bool recent = false,
+    bool favorites = false,
+  }) async {
+    final path = recent
+        ? '/recent'
+        : favorites
+        ? '/favorites'
+        : '';
+    final data = _map(
+      await _request(
+        'GET',
+        '/api/v1/nodes$path',
+        query: {'limit': '100', 'cursor': ?cursor, 'parent_id': ?parentId},
+      ),
+    );
+    final nodes = (data['items'] as List)
+        .map((item) => RDriveNode.fromJson(_map(item)))
+        .toList();
+    return (nodes: nodes, cursor: data['next_cursor'] as String?);
+  }
+
+  Future<void> setFavorite(String id, bool value) async {
+    await _request(
+      value ? 'PUT' : 'DELETE',
+      '/api/v1/nodes/${Uri.encodeComponent(id)}/favorite',
     );
   }
 
@@ -614,6 +662,31 @@ class ApiClient {
     return RDriveNode.fromJson(data);
   }
 
+  Future<Map<String, String?>> transferNodes({
+    required List<String> ids,
+    required String? parentId,
+    required bool copy,
+  }) async {
+    if (ids.isEmpty || ids.length > 200 || ids.toSet().length != ids.length) {
+      throw ArgumentError('Expected 1–200 distinct nodes');
+    }
+    final operation = copy ? 'copy' : 'move';
+    final data = _map(
+      await _request(
+        'POST',
+        '/api/v1/nodes/batch/$operation',
+        body: {'ids': ids, 'parent_id': parentId},
+        timeout: const Duration(minutes: 3),
+      ),
+    );
+    return {
+      for (final item in data['items'] as List)
+        item['source_id'] as String: item['success'] == true
+            ? null
+            : (item['error']?['message'] as String? ?? '操作失败'),
+    };
+  }
+
   Future<void> trashNode(String nodeId) async {
     await _request('DELETE', '/api/v1/nodes/$nodeId');
   }
@@ -716,9 +789,37 @@ class ApiClient {
     await _request('DELETE', '/api/v1/vault/nodes/$nodeId', vault: true);
   }
 
-  Future<List<RDriveNode>> listVaultTrash() async {
+  Future<List<RDriveNode>> listVaultTrash() => _listTrash(vault: true);
+
+  Future<List<RDriveNode>> listTrash() => _listTrash(vault: false);
+
+  Future<void> restoreNode(String id) async {
+    await _request(
+      'POST',
+      '/api/v1/trash/restore',
+      body: {
+        'ids': [id],
+      },
+    );
+  }
+
+  Future<void> purgeNode(String id) async {
+    await _request(
+      'POST',
+      '/api/v1/trash/purge',
+      body: {
+        'ids': [id],
+      },
+    );
+  }
+
+  Future<List<RDriveNode>> _listTrash({required bool vault}) async {
     final data = _map(
-      await _request('GET', '/api/v1/vault/trash', vault: true),
+      await _request(
+        'GET',
+        vault ? '/api/v1/vault/trash' : '/api/v1/trash',
+        vault: vault,
+      ),
     );
     final items = data['items'];
     if (items is! List) return const [];
@@ -1075,14 +1176,48 @@ class ApiClient {
     );
   }
 
+  Future<List<RDriveFileVersion>> fileVersions(String nodeId) async {
+    final data = _map(
+      await _request(
+        'GET',
+        '/api/v1/nodes/${Uri.encodeComponent(nodeId)}/versions',
+      ),
+    );
+    final versions = (data['items'] as List)
+        .map((item) => RDriveFileVersion.fromJson(_map(item)))
+        .toList();
+    if (versions.any(
+      (item) => item.nodeId != nodeId || item.id.isEmpty || item.sizeBytes < 0,
+    )) {
+      throw const ApiException(0, 'invalid_response', '版本信息异常');
+    }
+    return versions..sort((a, b) => b.number.compareTo(a.number));
+  }
+
+  String _versionPath(RDriveFileVersion version) =>
+      '/api/v1/nodes/${Uri.encodeComponent(version.nodeId)}/versions/${Uri.encodeComponent(version.id)}';
+
+  Future<RDriveNode> restoreVersion(RDriveFileVersion version) async {
+    if (version.current) throw ArgumentError('Cannot restore current version');
+    final data = await _request('POST', '${_versionPath(version)}/restore');
+    return RDriveNode.fromJson(_map(data));
+  }
+
   Future<int> downloadNodeToFile({
     required String nodeId,
+    RDriveFileVersion? version,
     required String targetPath,
     required int expectedSize,
     bool vault = false,
     void Function(int received, int total)? onProgress,
     bool Function()? shouldStop,
   }) async {
+    if (version != null &&
+        (vault ||
+            version.nodeId != nodeId ||
+            version.sizeBytes != expectedSize)) {
+      throw ArgumentError('Invalid version download target');
+    }
     final partFile = File('$targetPath.part');
     await partFile.parent.create(recursive: true);
     var existing = 0;
@@ -1101,7 +1236,12 @@ class ApiClient {
       return existing;
     }
 
-    final request = http.Request('GET', contentUri(nodeId, vault: vault));
+    final request = http.Request(
+      'GET',
+      version == null
+          ? contentUri(nodeId, vault: vault)
+          : uri('${_versionPath(version)}/content'),
+    );
     request.headers.addAll(headersFor(vault: vault));
     if (existing > 0) {
       request.headers['Range'] = 'bytes=$existing-';
@@ -1160,7 +1300,8 @@ class ApiClient {
       await sink.close();
     }
 
-    if (total > 0 && received != total) {
+    if ((total > 0 && received != total) ||
+        (version != null && received != version.sizeBytes)) {
       if (received > total) await partFile.delete();
       throw const ApiException(0, 'network', '下载中断，请继续');
     }
@@ -1290,7 +1431,16 @@ class ApiClient {
     DateTime? expiresAt,
     int? maxViews,
     int? maxDownloads,
+    bool uploadOnly = false,
+    int? maxFiles,
   }) async {
+    if (uploadOnly
+        ? nodeId == null ||
+              maxDownloads != null ||
+              (maxFiles != null && maxFiles <= 0)
+        : maxFiles != null) {
+      throw ArgumentError('Invalid upload policy');
+    }
     if ([nodeId, nodeIds, collectionId].whereType<Object>().length != 1 ||
         (nodeIds != null && nodeIds.isEmpty)) {
       throw ArgumentError('Expected one non-empty share target');
@@ -1309,8 +1459,13 @@ class ApiClient {
               : normalizedPassword,
           'expires_at': expiresAt?.toUtc().toIso8601String(),
           'max_views': maxViews,
-          'max_downloads': maxDownloads,
-          'permissions': const ['preview', 'download'],
+          if (uploadOnly)
+            'upload': {'max_files': maxFiles}
+          else
+            'max_downloads': maxDownloads,
+          'permissions': uploadOnly
+              ? const ['upload']
+              : const ['preview', 'download'],
         },
       ),
     );

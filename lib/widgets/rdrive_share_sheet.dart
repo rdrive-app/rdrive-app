@@ -15,12 +15,17 @@ Future<void> showCloudShareSheet(
   required AppController controller,
   required RDriveNode node,
   List<String>? nodeIds,
+  bool uploadOnly = false,
 }) {
+  if (uploadOnly && (!node.isFolder || nodeIds != null)) {
+    throw ArgumentError('Upload links require one folder');
+  }
   return showRDriveSheet<void>(context, heightFactor: 0.82, (sheetContext) {
     return _CloudShareSheet(
       controller: controller,
       node: nodeIds == null ? node : null,
       nodeIds: nodeIds,
+      uploadOnly: uploadOnly,
       name: nodeIds == null ? node.name : '${nodeIds.length} 项',
     );
   });
@@ -49,11 +54,13 @@ class _CloudShareSheet extends StatefulWidget {
     required this.name,
     this.node,
     this.nodeIds,
+    this.uploadOnly = false,
     this.collectionId,
   });
 
   final AppController controller;
   final RDriveNode? node;
+  final bool uploadOnly;
   final String name;
   final List<String>? nodeIds;
   final String? collectionId;
@@ -92,7 +99,11 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
     if (limitText.isNotEmpty) {
       maxDownloads = int.tryParse(limitText);
       if (maxDownloads == null || maxDownloads <= 0) {
-        showRDriveToast(context, '下载次数上限需大于 0', error: true);
+        showRDriveToast(
+          context,
+          widget.uploadOnly ? '文件数量上限需大于 0' : '下载次数上限需大于 0',
+          error: true,
+        );
         return;
       }
     }
@@ -108,7 +119,9 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
         collectionId: widget.collectionId,
         password: _passwordController.text,
         expiresAt: expiresAt,
-        maxDownloads: maxDownloads,
+        uploadOnly: widget.uploadOnly,
+        maxFiles: widget.uploadOnly ? maxDownloads : null,
+        maxDownloads: widget.uploadOnly ? null : maxDownloads,
       );
       if (link.token.isEmpty) {
         throw const ApiException(0, 'invalid_response', '服务端未返回分享链接');
@@ -178,7 +191,9 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
       children: [
         _ShareHeader(
           icon: PhosphorIconsRegular.shareFat,
-          title: widget.collectionId != null
+          title: widget.uploadOnly
+              ? '收集链接'
+              : widget.collectionId != null
               ? '分享相册'
               : widget.isFolder
               ? '分享文件夹'
@@ -189,7 +204,9 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
         if (widget.isFolder) ...[
           const SizedBox(height: 12),
           Text(
-            '链接持有者也能看到此目录以后新增的文件。',
+            widget.uploadOnly
+                ? '仅允许上传，不能浏览或下载文件夹中的内容。'
+                : '链接持有者也能看到此目录以后新增的文件。',
             style: TextStyle(color: colors.mutedForeground, fontSize: 13),
           ),
         ],
@@ -230,19 +247,21 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
           ],
         ),
         const SizedBox(height: 16),
-        const _ShareFieldLabel(label: '下载次数上限'),
+        _ShareFieldLabel(label: widget.uploadOnly ? '文件数量上限' : '下载次数上限'),
         const SizedBox(height: 7),
         RDriveTextField(
           controller: _downloadLimitController,
           hintText: '不限',
-          prefixIcon: PhosphorIconsRegular.downloadSimple,
+          prefixIcon: widget.uploadOnly
+              ? PhosphorIconsRegular.uploadSimple
+              : PhosphorIconsRegular.downloadSimple,
           keyboardType: TextInputType.number,
           textInputAction: TextInputAction.done,
           onSubmitted: (_) => _create(),
           suffix: Padding(
             padding: const EdgeInsets.only(right: 12),
             child: Text(
-              '次',
+              widget.uploadOnly ? '个' : '次',
               style: TextStyle(fontSize: 12, color: colors.mutedForeground),
             ),
           ),
@@ -263,7 +282,7 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
             const SizedBox(width: 10),
             Expanded(
               child: RDriveButton(
-                label: '创建分享链接',
+                label: widget.uploadOnly ? '创建收集链接' : '创建分享链接',
                 icon: PhosphorIconsRegular.link,
                 loading: _submitting,
                 expanded: true,
@@ -284,7 +303,7 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
       children: [
         _ShareHeader(
           icon: PhosphorIconsRegular.checkCircle,
-          title: '分享链接已就绪',
+          title: widget.uploadOnly ? '收集链接已就绪' : '分享链接已就绪',
           subtitle: link.targetName.isNotEmpty ? link.targetName : widget.name,
           onClose: () => Navigator.of(context).pop(),
         ),
@@ -326,12 +345,18 @@ class _CloudShareSheetState extends State<_CloudShareSheet> {
                   : PhosphorIconsRegular.eye,
               label: link.locked ? '需要访问密码' : '无需密码',
             ),
-            _ShareMetaChip(
-              icon: PhosphorIconsRegular.downloadSimple,
-              label: link.maxDownloads == null
-                  ? '下载不限'
-                  : '最多下载 ${link.maxDownloads} 次',
-            ),
+            if (widget.uploadOnly)
+              _ShareMetaChip(
+                icon: PhosphorIconsRegular.uploadSimple,
+                label: '仅上传',
+              )
+            else
+              _ShareMetaChip(
+                icon: PhosphorIconsRegular.downloadSimple,
+                label: link.maxDownloads == null
+                    ? '下载不限'
+                    : '最多下载 ${link.maxDownloads} 次',
+              ),
           ],
         ),
         const SizedBox(height: 20),
