@@ -14,6 +14,7 @@ import '../theme/rdrive_icons.dart';
 import '../utils/formatters.dart';
 import '../utils/media_grouping.dart';
 import '../widgets/rdrive_file_icon.dart';
+import '../widgets/rdrive_file_surfaces.dart';
 import '../widgets/rdrive_live_badge.dart';
 import '../widgets/rdrive_sheets.dart';
 import '../widgets/rdrive_share_sheet.dart';
@@ -90,57 +91,125 @@ class _LocatedFilesState extends State<_LocatedFiles> {
   @override
   Widget build(BuildContext context) {
     final items = nodes.values.toList();
+    final colors = RDriveColors.of(context);
+    final title = widget.recent ? '最近访问' : '收藏';
     return Scaffold(
-      appBar: AppBar(title: Text(widget.recent ? '最近访问' : '收藏')),
+      backgroundColor: colors.shell,
       body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: _load,
-          child: ListView.builder(
-            physics: const AlwaysScrollableScrollPhysics(),
-            itemCount: items.length + 1,
-            itemBuilder: (context, index) {
-              if (index == items.length) {
-                if (busy) return const LinearProgressIndicator();
-                if (failed || cursor != null) {
-                  return TextButton(
-                    onPressed: () => _load(more: !failed),
-                    child: Text(failed ? '重试' : '加载更多'),
-                  );
-                }
-                return items.isEmpty
-                    ? const Center(child: Text('暂无文件'))
-                    : const SizedBox.shrink();
-              }
-              final node = items[index];
-              return ListTile(
-                leading: Icon(
-                  node.isFolder
-                      ? PhosphorIconsRegular.folder
-                      : PhosphorIconsRegular.file,
+        child: Column(
+          children: [
+            RDriveTopBar(
+              title: title,
+              leading: RDriveIconButton(
+                icon: PhosphorIconsRegular.arrowLeft,
+                tooltip: '返回',
+                onPressed: () => Navigator.pop(context),
+              ),
+              subtitle: items.isEmpty ? null : '${items.length} 项',
+              actions: [
+                RDriveIconButton(
+                  icon: PhosphorIconsRegular.arrowClockwise,
+                  tooltip: '刷新',
+                  onPressed: busy ? null : _load,
                 ),
-                title: Text(
-                  node.name,
-                  localize: false,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  node.path,
-                  localize: false,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                onTap: () => Navigator.pop(context, node),
-                trailing: widget.recent
-                    ? null
-                    : IconButton(
-                        tooltip: '取消收藏',
-                        icon: const Icon(Icons.star_rounded),
-                        onPressed: busy ? null : () => _load(remove: node),
+              ],
+            ),
+            Expanded(
+              child: busy && items.isEmpty
+                  ? const Center(child: RDriveSpinner(size: 24))
+                  : failed && items.isEmpty
+                  ? RDriveEmptyState(
+                      icon: PhosphorIconsRegular.cloudSlash,
+                      title: '无法加载$title',
+                      action: RDriveButton(
+                        label: '重试',
+                        icon: PhosphorIconsRegular.arrowClockwise,
+                        compact: true,
+                        onPressed: _load,
                       ),
-              );
-            },
-          ),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      color: colors.primary,
+                      backgroundColor: colors.card,
+                      child: ListView.builder(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                        itemCount: items.isEmpty ? 1 : items.length + 1,
+                        itemBuilder: (context, index) {
+                          if (items.isEmpty) {
+                            return const Padding(
+                              padding: EdgeInsets.only(top: 92),
+                              child: RDriveEmptyState(
+                                icon: PhosphorIconsRegular.folderOpen,
+                                title: '暂无文件',
+                              ),
+                            );
+                          }
+                          if (index == items.length) {
+                            if (busy) {
+                              return const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 22),
+                                child: Center(child: RDriveSpinner(size: 18)),
+                              );
+                            }
+                            if (failed || cursor != null) {
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                                child: Center(
+                                  child: RDriveButton(
+                                    label: failed ? '重试' : '加载更多',
+                                    compact: true,
+                                    variant: RDriveButtonVariant.ghost,
+                                    onPressed: () => _load(more: !failed),
+                                  ),
+                                ),
+                              );
+                            }
+                            return const SizedBox(height: 12);
+                          }
+                          final node = items[index];
+                          final date = formatDateTime(node.updatedAt)
+                              .split(' ')
+                              .first;
+                          final detail = node.isFolder
+                              ? '文件夹'
+                              : formatBytes(node.sizeBytes);
+                          final path = node.path.trim();
+                          final subtitle = path.isEmpty
+                              ? '$detail · $date'
+                              : '$detail · $date · $path';
+                          return RDriveFileRow(
+                            name: node.name,
+                            isFolder: node.isFolder,
+                            subtitle: subtitle,
+                            first: index == 0,
+                            last: index == items.length - 1,
+                            onTap: () => Navigator.pop(context, node),
+                            trailing: widget.recent
+                                ? Icon(
+                                    PhosphorIconsRegular.caretRight,
+                                    size: 16,
+                                    color: colors.mutedForeground,
+                                  )
+                                : RDriveIconButton(
+                                    icon: Icons.star_rounded,
+                                    tooltip: '取消收藏',
+                                    size: 34,
+                                    iconSize: 18,
+                                    color: colors.warning,
+                                    onPressed: busy
+                                        ? null
+                                        : () => _load(remove: node),
+                                  ),
+                          );
+                        },
+                      ),
+                    ),
+            ),
+          ],
         ),
       ),
     );
@@ -432,6 +501,41 @@ class _FilesScreenState extends State<FilesScreen> {
     } else {
       await _openPreview(node);
     }
+  }
+
+  Future<void> _openTrash() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => TrashScreen(controller: _controller),
+      ),
+    );
+    if (mounted) await _load(silent: true);
+  }
+
+  void _openShares() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => SharesScreen(controller: _controller),
+      ),
+    );
+  }
+
+  Future<void> _openOffline() async {
+    final colors = RDriveColors.of(context);
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          backgroundColor: colors.background,
+          body: SafeArea(
+            child: OfflineScreen(
+              controller: _controller,
+              onOpenSettings: widget.onOpenSettings,
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted) await _fetchOfflineIds();
   }
 
   void _openFolder(RDriveNode node) {
@@ -1124,73 +1228,7 @@ class _FilesScreenState extends State<FilesScreen> {
               ),
             ),
           ] else
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final recent in [true, false])
-                      RDriveButton(
-                        label: recent ? '最近访问' : '收藏',
-                        icon: recent
-                            ? PhosphorIconsRegular.clock
-                            : Icons.star_border_rounded,
-                        compact: true,
-                        variant: RDriveButtonVariant.ghost,
-                        onPressed: () => _browse(recent),
-                      ),
-                    RDriveButton(
-                      label: '回收站',
-                      icon: PhosphorIconsRegular.trash,
-                      compact: true,
-                      variant: RDriveButtonVariant.ghost,
-                      onPressed: () async {
-                        await Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) =>
-                                TrashScreen(controller: _controller),
-                          ),
-                        );
-                        if (mounted) await _load(silent: true);
-                      },
-                    ),
-                    RDriveButton(
-                      label: '我的分享',
-                      icon: PhosphorIconsRegular.link,
-                      compact: true,
-                      variant: RDriveButtonVariant.ghost,
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => SharesScreen(controller: _controller),
-                        ),
-                      ),
-                    ),
-                    RDriveButton(
-                      label: '离线可用',
-                      icon: PhosphorIconsRegular.cloudArrowDown,
-                      compact: true,
-                      variant: RDriveButtonVariant.ghost,
-                      onPressed: () async {
-                        await Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => Scaffold(
-                              backgroundColor: colors.background,
-                              body: SafeArea(
-                                child: OfflineScreen(
-                                  controller: _controller,
-                                  onOpenSettings: widget.onOpenSettings,
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                        if (mounted) await _fetchOfflineIds();
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            const Spacer(),
           RDriveIconButton(
             icon: _viewMode == FilesViewMode.grid
                 ? PhosphorIconsRegular.listBullets
@@ -1241,6 +1279,43 @@ class _FilesScreenState extends State<FilesScreen> {
     final headers = <Widget>[];
     if (!_searching && _currentFolderId == null) {
       headers.add(_StorageCard(controller: _controller));
+      headers.add(
+        RDriveQuickAccessGrid(
+          actions: [
+            RDriveQuickAction(
+              label: '最近访问',
+              icon: PhosphorIconsRegular.clock,
+              color: colors.primary,
+              onTap: () => _browse(true),
+            ),
+            RDriveQuickAction(
+              label: '收藏',
+              icon: Icons.star_rounded,
+              color: colors.fileFolder,
+              onTap: () => _browse(false),
+            ),
+            RDriveQuickAction(
+              label: '回收站',
+              icon: PhosphorIconsRegular.trash,
+              color: colors.destructive,
+              onTap: _openTrash,
+            ),
+            RDriveQuickAction(
+              label: '我的分享',
+              icon: PhosphorIconsRegular.link,
+              color: colors.fileAudio,
+              onTap: _openShares,
+            ),
+            RDriveQuickAction(
+              label: '离线可用',
+              icon: PhosphorIconsRegular.cloudArrowDown,
+              color: colors.fileVideo,
+              onTap: _openOffline,
+            ),
+          ],
+        ),
+      );
+      headers.add(const SizedBox(height: 8));
     }
     if (_notice != null) {
       headers.add(_NoticeBanner(text: _notice!, colors: colors));
@@ -1499,108 +1574,48 @@ class _NodeRow extends StatelessWidget {
       isFolder: node.isFolder,
       size: 42,
     );
-    return RDrivePressable(
+    final thumbnail =
+        entry.media?.availableProfiles.contains('thumb_md') == true
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(9),
+            child: Image.network(
+              api.derivativeUri(node.id, 'thumb_md').toString(),
+              headers: api.authHeaders,
+              width: 42,
+              height: 42,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => nodeIcon,
+            ),
+          )
+        : null;
+    return RDriveFileRow(
+      name: node.name,
+      isFolder: node.isFolder,
+      subtitle: node.isFolder
+          ? date
+          : '${entry.isLive ? '实况照片 · ' : ''}${formatBytes(node.sizeBytes)} · $date',
+      first: first,
+      last: last,
+      thumbnail: thumbnail,
+      badge: entry.isLive
+          ? RDriveLiveBadge(durationMs: entry.media?.motionDurationMs)
+          : null,
+      status: isOffline
+          ? Icon(
+              PhosphorIconsRegular.cloudCheck,
+              size: 16,
+              color: colors.success,
+            )
+          : null,
+      trailing: RDriveIconButton(
+        icon: PhosphorIconsRegular.dotsThree,
+        size: 34,
+        iconSize: 18,
+        color: colors.mutedForeground,
+        onPressed: onMore,
+      ),
       onTap: onTap,
       onLongPress: onLongPress,
-      scaleOnPress: 0.99,
-      child: Container(
-        decoration: BoxDecoration(
-          color: colors.card,
-          borderRadius: BorderRadius.vertical(
-            top: first ? const Radius.circular(18) : Radius.zero,
-            bottom: last ? const Radius.circular(18) : Radius.zero,
-          ),
-        ),
-        padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
-        child: Row(
-          children: [
-            if (entry.media?.availableProfiles.contains('thumb_md') == true)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(9),
-                child: Image.network(
-                  api.derivativeUri(node.id, 'thumb_md').toString(),
-                  headers: api.authHeaders,
-                  width: 42,
-                  height: 42,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => nodeIcon,
-                ),
-              )
-            else
-              nodeIcon,
-            const SizedBox(width: 12),
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 13),
-                decoration: BoxDecoration(
-                  border: last
-                      ? null
-                      : Border(
-                          bottom: BorderSide(color: colors.border, width: 0.5),
-                        ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            node.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w500,
-                              color: colors.foreground,
-                              height: 1.3,
-                            ),
-                          ),
-                        ),
-                        if (entry.isLive) ...[
-                          const SizedBox(width: 6),
-                          RDriveLiveBadge(
-                            durationMs: entry.media?.motionDurationMs,
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      node.isFolder
-                          ? date
-                          : '${entry.isLive ? '实况照片 · ' : ''}${formatBytes(node.sizeBytes)} · $date',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: colors.mutedForeground,
-                        height: 1.3,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (isOffline)
-              Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: Icon(
-                  PhosphorIconsRegular.cloudCheck,
-                  size: 16,
-                  color: colors.success,
-                ),
-              ),
-            RDriveIconButton(
-              icon: PhosphorIconsRegular.dotsThree,
-              size: 34,
-              iconSize: 18,
-              color: colors.mutedForeground,
-              onPressed: onMore,
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

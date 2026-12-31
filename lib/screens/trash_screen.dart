@@ -1,8 +1,10 @@
 import '../data/api_client.dart';
 import '../data/models.dart';
 import '../state/app_controller.dart';
+import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
 import '../utils/formatters.dart';
+import '../widgets/rdrive_file_surfaces.dart';
 import '../widgets/rdrive_material.dart';
 import '../widgets/rdrive_sheets.dart';
 import '../widgets/rdrive_ui.dart';
@@ -19,6 +21,7 @@ class _TrashScreenState extends State<TrashScreen> {
   late final session = widget.controller.api.token;
   List<RDriveNode>? items;
   bool busy = false;
+  bool failed = false;
   bool get active => mounted && widget.controller.api.token == session;
 
   @override
@@ -32,8 +35,14 @@ class _TrashScreenState extends State<TrashScreen> {
     setState(() => busy = true);
     try {
       final result = await widget.controller.api.listTrash();
-      if (active) setState(() => items = result);
+      if (active) {
+        setState(() {
+          items = result;
+          failed = false;
+        });
+      }
     } catch (error) {
+      if (active) setState(() => failed = true);
       _report(error);
     } finally {
       if (mounted) setState(() => busy = false);
@@ -88,66 +97,100 @@ class _TrashScreenState extends State<TrashScreen> {
   @override
   Widget build(BuildContext context) {
     final nodes = items;
+    final colors = RDriveColors.of(context);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('回收站'),
-        actions: [
-          IconButton(
-            onPressed: busy ? null : _load,
-            icon: const Icon(PhosphorIconsRegular.arrowClockwise),
-          ),
-        ],
-      ),
+      backgroundColor: colors.shell,
       body: SafeArea(
         child: Column(
           children: [
-            if (busy) const LinearProgressIndicator(),
+            RDriveTopBar(
+              title: '回收站',
+              leading: RDriveIconButton(
+                icon: PhosphorIconsRegular.arrowLeft,
+                tooltip: '返回',
+                onPressed: () => Navigator.pop(context),
+              ),
+              subtitle: nodes == null || nodes.isEmpty
+                  ? null
+                  : '${nodes.length} 项',
+              actions: [
+                RDriveIconButton(
+                  icon: PhosphorIconsRegular.arrowClockwise,
+                  tooltip: '刷新',
+                  onPressed: busy ? null : _load,
+                ),
+              ],
+            ),
             Expanded(
               child: nodes == null
-                  ? Center(
-                      child: busy
-                          ? const SizedBox.shrink()
-                          : TextButton(
+                  ? busy
+                        ? const Center(child: RDriveSpinner(size: 24))
+                        : RDriveEmptyState(
+                            icon: PhosphorIconsRegular.cloudSlash,
+                            title: '无法加载回收站',
+                            action: RDriveButton(
+                              label: '重试',
+                              icon: PhosphorIconsRegular.arrowClockwise,
+                              compact: true,
                               onPressed: _load,
-                              child: const Text('重试'),
                             ),
-                    )
+                          )
                   : nodes.isEmpty
-                  ? const Center(child: Text('回收站为空'))
+                  ? RefreshIndicator(
+                      onRefresh: _load,
+                      color: colors.primary,
+                      backgroundColor: colors.card,
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        children: const [
+                          SizedBox(height: 88),
+                          RDriveEmptyState(
+                            icon: PhosphorIconsRegular.trash,
+                            title: '回收站为空',
+                          ),
+                        ],
+                      ),
+                    )
                   : RefreshIndicator(
                       onRefresh: _load,
+                      color: colors.primary,
+                      backgroundColor: colors.card,
                       child: ListView.builder(
                         physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
                         itemCount: nodes.length,
                         itemBuilder: (context, index) {
                           final node = nodes[index];
-                          return ListTile(
-                            leading: Icon(
-                              node.isFolder
-                                  ? PhosphorIconsRegular.folder
-                                  : PhosphorIconsRegular.file,
-                            ),
-                            title: Text(
-                              node.name,
-                              localize: false,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                          final date = formatDateTime(node.updatedAt)
+                              .split(' ')
+                              .first;
+                          return RDriveFileRow(
+                            name: node.name,
+                            isFolder: node.isFolder,
                             subtitle: node.isFolder
-                                ? null
-                                : Text(formatBytes(node.sizeBytes)),
+                                ? '文件夹 · $date'
+                                : '${formatBytes(node.sizeBytes)} · $date',
+                            first: index == 0,
+                            last: index == nodes.length - 1,
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                TextButton(
+                                RDriveIconButton(
+                                  icon: Icons.restore_rounded,
+                                  tooltip: '恢复',
+                                  size: 34,
+                                  iconSize: 18,
+                                  color: colors.primary,
                                   onPressed: busy
                                       ? null
                                       : () => _change(node, purge: false),
-                                  child: const Text('恢复'),
                                 ),
-                                IconButton(
+                                RDriveIconButton(
+                                  icon: PhosphorIconsRegular.trash,
                                   tooltip: '永久删除',
-                                  icon: const Icon(PhosphorIconsRegular.trash),
+                                  size: 34,
+                                  iconSize: 17,
+                                  color: colors.destructive,
                                   onPressed: busy
                                       ? null
                                       : () => _change(node, purge: true),
