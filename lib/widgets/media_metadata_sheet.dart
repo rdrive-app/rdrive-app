@@ -8,17 +8,24 @@ import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
 import '../utils/formatters.dart';
+import '../utils/local_media_grouping.dart';
+import '../utils/local_originals.dart';
+import 'rdrive_video_player.dart';
 import 'rdrive_map_card.dart';
 import 'rdrive_ui.dart';
 
 Future<void> showLocalMediaMetadataSheet(
   BuildContext context, {
+  required AppController controller,
+  AssetEntity? motion,
   required AssetEntity asset,
   required PhotoRepository photos,
   required bool backedUp,
 }) {
   return showRDriveSheet<void>(context, heightFactor: 0.86, (sheetContext) {
     return _LocalMediaMetadataSheet(
+      controller: controller,
+      motion: motion,
       asset: asset,
       photos: photos,
       backedUp: backedUp,
@@ -30,10 +37,12 @@ Future<void> showCloudMediaMetadataSheet(
   BuildContext context, {
   required AppController controller,
   required RDriveNode node,
+  String? localId,
   RDriveMediaAsset? media,
 }) {
   return showRDriveSheet<void>(context, heightFactor: 0.86, (sheetContext) {
     return _CloudMediaMetadataSheet(
+      localId: localId,
       controller: controller,
       node: node,
       media: media,
@@ -43,11 +52,15 @@ Future<void> showCloudMediaMetadataSheet(
 
 class _LocalMediaMetadataSheet extends StatefulWidget {
   const _LocalMediaMetadataSheet({
+    required this.controller,
+    this.motion,
     required this.asset,
     required this.photos,
     required this.backedUp,
   });
 
+  final AppController controller;
+  final AssetEntity? motion;
   final AssetEntity asset;
   final PhotoRepository photos;
   final bool backedUp;
@@ -59,6 +72,11 @@ class _LocalMediaMetadataSheet extends StatefulWidget {
 
 class _LocalMediaMetadataSheetState extends State<_LocalMediaMetadataSheet> {
   late final Future<_LoadedLocalMetadata> _future;
+  late final _check = widget.controller.backup.originalCheck(widget.asset.id);
+  late final _components = localOriginals(
+    widget.photos,
+    LocalMediaItem(primary: widget.asset, motion: widget.motion),
+  );
 
   @override
   void initState() {
@@ -96,7 +114,7 @@ class _LocalMediaMetadataSheetState extends State<_LocalMediaMetadataSheet> {
           title: title,
           subtitle: isVideo
               ? '本机视频'
-              : asset.isLivePhoto
+              : asset.isLivePhoto || widget.motion != null
               ? '本机实况照片'
               : '本机照片',
           statusLabel: widget.backedUp ? '已备份' : '未备份',
@@ -111,6 +129,40 @@ class _LocalMediaMetadataSheetState extends State<_LocalMediaMetadataSheet> {
           showPlaybackInfo: isVideo,
           sizeBytes: loaded?.sizeBytes,
           extraRows: [
+            if (asset.isLivePhoto || widget.motion != null)
+              FutureBuilder<List<LocalOriginFile>>(
+                future: _components,
+                builder: (_, snapshot) {
+                  final parts = snapshot.data;
+                  final clip = parts != null && parts.length > 1
+                      ? parts[1]
+                      : null;
+                  return Column(
+                    children: [
+                      _MetaRow(
+                        label: '照片原件',
+                        value: parts == null || parts.isEmpty
+                            ? title
+                            : parts.first.name,
+                      ),
+                      _MetaRow(
+                        label: '动态视频',
+                        value:
+                            clip?.name ??
+                            (widget.motion == null
+                                ? '内嵌于照片'
+                                : _assetTitle(widget.motion!)),
+                      ),
+                      if (clip != null)
+                        _MotionAction(
+                          localPath: clip.file.path,
+                          name: clip.name,
+                        ),
+                    ],
+                  );
+                },
+              ),
+            _OriginalStatus(check: _check),
             if ((metadata?.width == null || metadata?.height == null) &&
                 asset.width > 0 &&
                 asset.height > 0)
@@ -137,12 +189,14 @@ class _LocalMediaMetadataSheetState extends State<_LocalMediaMetadataSheet> {
 
 class _CloudMediaMetadataSheet extends StatefulWidget {
   const _CloudMediaMetadataSheet({
+    this.localId,
     required this.controller,
     required this.node,
     this.media,
   });
 
   final AppController controller;
+  final String? localId;
   final RDriveNode node;
   final RDriveMediaAsset? media;
 
@@ -152,6 +206,23 @@ class _CloudMediaMetadataSheet extends StatefulWidget {
 }
 
 class _CloudMediaMetadataSheetState extends State<_CloudMediaMetadataSheet> {
+  late final _locations = widget.media == null
+      ? null
+      : widget.controller.api.mediaLocations(widget.media!.id);
+  late final _check = _readCheck();
+
+  Future<({String result, DateTime checkedAt})?> _readCheck() async {
+    if (widget.localId != null) {
+      return widget.controller.backup.originalCheck(widget.localId!);
+    }
+    final bindings = await widget.controller.photos.verifiedBindings();
+    final ids = bindings.entries.where(
+      (binding) => binding.value == widget.node.id,
+    );
+    if (ids.length != 1) return null;
+    return widget.controller.backup.originalCheck(ids.single.key);
+  }
+
   late final Future<RDriveNodeMetadata?> _future;
 
   @override
@@ -185,7 +256,7 @@ class _CloudMediaMetadataSheetState extends State<_CloudMediaMetadataSheet> {
               ? media!.name
               : widget.node.name,
           subtitle: media?.isLivePhoto == true ? '云端实况照片' : category,
-          statusLabel: '云端媒体',
+          statusLabel: widget.localId == null ? '云端媒体' : '本机与云端',
           statusIcon: PhosphorIconsRegular.cloudCheck,
           statusColor: colors.primary,
           loading: snapshot.connectionState == ConnectionState.waiting,
@@ -209,10 +280,147 @@ class _CloudMediaMetadataSheetState extends State<_CloudMediaMetadataSheet> {
                   Duration(milliseconds: media.motionDurationMs!),
                 ),
               ),
+            if (media != null) ...[
+              FutureBuilder<MediaLocations>(
+                future: _locations,
+                builder: (_, snapshot) {
+                  final locations = snapshot.data?.locations;
+                  if (locations == null) {
+                    return snapshot.hasError
+                        ? const _MetaRow(label: '云端位置', value: '无法读取云端位置')
+                        : const SizedBox.shrink();
+                  }
+                  return Column(
+                    children: [
+                      for (final row in locations) ...[
+                        _MetaRow(
+                          label: row.role == 'motion'
+                              ? '配对动态视频'
+                              : media.isLivePhoto
+                              ? '照片原件'
+                              : '云端位置',
+                          value: row.path.startsWith('/')
+                              ? row.path
+                              : '/${row.path}',
+                        ),
+                        if (row.role == 'motion')
+                          _MotionAction(
+                            name: row.path.split('/').last,
+                            controller: widget.controller,
+                            nodeId: row.id,
+                          ),
+                      ],
+                      if (media.isLivePhoto &&
+                          media.motionNodeId == null &&
+                          media.subtype == 'motion_photo')
+                        const _MetaRow(label: '动态视频', value: '内嵌于照片'),
+                    ],
+                  );
+                },
+              ),
+              _OriginalStatus(check: _check, hideEmpty: true),
+            ],
             _MetaRow(label: '云端节点', value: widget.node.id, monospace: true),
           ],
         );
       },
+    );
+  }
+}
+
+class _OriginalStatus extends StatelessWidget {
+  const _OriginalStatus({required this.check, this.hideEmpty = false});
+  final Future<({String result, DateTime checkedAt})?> check;
+  final bool hideEmpty;
+
+  @override
+  Widget build(BuildContext context) =>
+      FutureBuilder<({String result, DateTime checkedAt})?>(
+        future: check,
+        builder: (_, snapshot) {
+          final row = snapshot.data;
+          if (snapshot.connectionState == ConnectionState.waiting ||
+              (row == null && hideEmpty)) {
+            return const SizedBox.shrink();
+          }
+          final label = switch (row?.result) {
+            'verified' => '原件已核实',
+            'missing' => '云端缺失',
+            'local_unavailable' => '本机原件不可读',
+            _ => '未核实',
+          };
+          return Column(
+            children: [
+              _MetaRow(label: '原件核验', value: label),
+              if (row != null)
+                _MetaRow(
+                  label: '上次核验',
+                  value: formatDateTime(row.checkedAt.toIso8601String()),
+                ),
+            ],
+          );
+        },
+      );
+}
+
+class _MotionAction extends StatelessWidget {
+  const _MotionAction({
+    required this.name,
+    this.localPath,
+    this.controller,
+    this.nodeId,
+  });
+  final String name;
+  final String? localPath;
+  final AppController? controller;
+  final String? nodeId;
+
+  @override
+  Widget build(BuildContext context) {
+    final api = controller?.api;
+    final hasSource = localPath != null || (api != null && nodeId != null);
+    return Align(
+      alignment: Alignment.centerRight,
+      child: RDriveButton(
+        label: '查看动态视频',
+        compact: true,
+        variant: RDriveButtonVariant.secondary,
+        onPressed: hasSource
+            ? () {
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (page) => Scaffold(
+                      backgroundColor: Colors.black,
+                      body: SafeArea(
+                        child: Column(
+                          children: [
+                            RDriveTopBar(
+                              title: '动态视频',
+                              leading: RDriveIconButton(
+                                icon: PhosphorIconsRegular.arrowLeft,
+                                tooltip: '返回',
+                                onPressed: () => Navigator.pop(page),
+                              ),
+                            ),
+                            Expanded(
+                              child: RDriveVideoPlayer(
+                                localPath: localPath,
+                                url: api == null || nodeId == null
+                                    ? null
+                                    : api.contentUri(nodeId!),
+                                headers: api?.headersFor() ?? const {},
+                                title: name,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+            : null,
+      ),
     );
   }
 }

@@ -133,6 +133,37 @@ class RDriveShareLink {
   }
 }
 
+class MediaLocations {
+  MediaLocations.fromJson(String expectedId, Map<String, dynamic> json)
+    : assetId = json['asset_id'] as String,
+      revision = json['revision'] as String,
+      locations = [
+        for (final row in json['references'] as List)
+          (
+            id: row['node_id'] as String,
+            path: row['path'] as String,
+            role: row['role'] as String,
+          ),
+      ] {
+    if (assetId != expectedId ||
+        revision.isEmpty ||
+        !locations.any((row) => row.role == 'original') ||
+        locations.map((row) => row.id).toSet().length != locations.length ||
+        locations.any(
+          (row) =>
+              row.id.isEmpty ||
+              row.path.isEmpty ||
+              !const {'original', 'motion'}.contains(row.role),
+        )) {
+      throw const FormatException('Invalid media references');
+    }
+  }
+
+  final String assetId;
+  final String revision;
+  final List<({String id, String path, String role})> locations;
+}
+
 class RDriveMediaAsset {
   const RDriveMediaAsset({
     required this.id,
@@ -171,6 +202,41 @@ class RDriveMediaAsset {
   final DateTime? createdAt;
   final String metadataStatus;
   final RDriveMediaMetadata? metadata;
+
+  RDriveMediaAsset withCurrentLocations(MediaLocations snapshot) {
+    if (snapshot.assetId != id) throw const FormatException('Unexpected asset');
+    final originals = snapshot.locations.where((row) => row.role == 'original');
+    final primary = originals.any((row) => row.id == primaryFileId)
+        ? primaryFileId
+        : originals.first.id;
+    final currentMotion = snapshot.locations
+        .where((row) => row.role == 'motion')
+        .firstOrNull
+        ?.id;
+    final motion = currentMotion == motionNodeId ? motionNodeId : currentMotion;
+    return withLocations(primary, motion);
+  }
+
+  RDriveMediaAsset withLocations(String primary, String? motion) =>
+      RDriveMediaAsset(
+        id: id,
+        primaryFileId: primary,
+        assetKind: assetKind,
+        name: name,
+        sizeBytes: sizeBytes,
+        mimeType: mimeType,
+        subtype: motionNodeId != null && motion == null ? null : subtype,
+        motionNodeId: motion,
+        width: width,
+        height: height,
+        motionDurationMs: motion == null ? null : motionDurationMs,
+        processingStatus: processingStatus,
+        availableProfiles: availableProfiles,
+        captureTime: captureTime,
+        createdAt: createdAt,
+        metadataStatus: metadataStatus,
+        metadata: metadata,
+      );
 
   bool get isLivePhoto => subtype == 'live_photo' || subtype == 'motion_photo';
 
@@ -231,6 +297,59 @@ class RDriveMediaPage {
   final List<RDriveMediaAsset> items;
   final String? nextCursor;
   final bool hasMore;
+}
+
+class RDriveTimelineBucket {
+  const RDriveTimelineBucket({
+    required this.period,
+    required this.count,
+    required this.from,
+    required this.to,
+  });
+
+  final String period;
+  final int count;
+  final DateTime from;
+  final DateTime to;
+
+  factory RDriveTimelineBucket.fromJson(Map<String, dynamic> json) {
+    return RDriveTimelineBucket(
+      period: json['period'] as String? ?? '',
+      count: _asInt(json['count']),
+      from: _parseDate(json['from']) ?? DateTime.fromMillisecondsSinceEpoch(0),
+      to: _parseDate(json['to']) ?? DateTime.fromMillisecondsSinceEpoch(0),
+    );
+  }
+}
+
+class RDriveMediaTimeline {
+  const RDriveMediaTimeline({
+    required this.items,
+    required this.timezone,
+    required this.kind,
+  });
+
+  final List<RDriveTimelineBucket> items;
+  final String timezone;
+  final String kind;
+
+  factory RDriveMediaTimeline.fromJson(Map<String, dynamic> json) {
+    final items = json['items'];
+    return RDriveMediaTimeline(
+      items: items is List
+          ? items
+                .whereType<Map>()
+                .map(
+                  (item) => RDriveTimelineBucket.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ),
+                )
+                .toList(growable: false)
+          : const [],
+      timezone: json['tz'] as String? ?? 'UTC',
+      kind: json['kind'] as String? ?? 'photo',
+    );
+  }
 }
 
 extension RDriveMediaAssetNode on RDriveMediaAsset {

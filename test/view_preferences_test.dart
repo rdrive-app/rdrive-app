@@ -26,4 +26,17 @@ void main() {
       FilesViewMode.list,
     );
   });
+
+  test('gallery scope and grid density persist independently', () async {
+    final store = ViewPreferencesStore();
+    expect(await store.loadGalleryScope(), GalleryScopePreference.all);
+    expect(await store.loadMediaGridDensity(), MediaGridDensity.comfortable);
+
+    await store.saveGalleryScope(GalleryScopePreference.local);
+    await store.saveMediaGridDensity(MediaGridDensity.compact);
+
+    final reloaded = ViewPreferencesStore();
+    expect(await reloaded.loadGalleryScope(), GalleryScopePreference.local);
+    expect(await reloaded.loadMediaGridDensity(), MediaGridDensity.compact);
+  });
 }

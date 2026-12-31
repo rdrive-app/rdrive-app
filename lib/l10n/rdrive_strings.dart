@@ -47,6 +47,68 @@ String _plural(int count, String singular, [String? plural]) {
 }
 
 final List<_TranslationRule> _patterns = [
+  _TranslationRule(
+    RegExp(r'^保留：(.+)\n\n其余 (\d+) 个入口将移入回收站。保留项仍然引用共享内容，因此不会立即释放空间；可从回收站恢复。$'),
+    (match) =>
+        'Keep: ${match[1]}\n\nMove ${match[2]} other entries to Trash. The kept entry still references the shared content, so no immediate storage is freed. Entries can be restored from Trash.',
+  ),
+  _TranslationRule(
+    RegExp(r'^清理其余 (\d+) 项$'),
+    (match) => 'Move ${match[1]} others to Trash',
+  ),
+  _TranslationRule(
+    RegExp(r'^共享内容 (.+)$'),
+    (match) => 'Shared content ${match[1]}',
+  ),
+  _TranslationRule(RegExp(r'^第 (\d+) 张$'), (match) => 'Frame ${match[1]}'),
+  _TranslationRule(
+    RegExp(r'^无法读取位置 · (.+)$'),
+    (match) => 'Location unavailable · ${match[1]}',
+  ),
+  _TranslationRule(
+    RegExp(r'^已处理 (\d+) / (\d+)$'),
+    (match) => 'Processed ${match[1]} / ${match[2]}',
+  ),
+  _TranslationRule(
+    RegExp(r'^从相册移除 (\d+) 项，云端原件保留。$'),
+    (match) =>
+        'Remove ${match[1]} items from this album? The originals will stay in the cloud.',
+  ),
+  _TranslationRule(
+    RegExp(r'^从相册移除 (\d+) / (\d+)$'),
+    (match) => 'Removed from album ${match[1]} / ${match[2]}',
+  ),
+
+  _TranslationRule(
+    RegExp(r'^将创建 (\d+) 个公开链接，24 小时内可预览和下载，无需密码。$'),
+    (match) =>
+        'Create ${match[1]} public links? Anyone with a link can preview and download for 24 hours without a password.',
+  ),
+  _TranslationRule(
+    RegExp(r'^已创建链接 (\d+) / (\d+)$'),
+    (match) => 'Links created: ${match[1]} / ${match[2]}',
+  ),
+  _TranslationRule(
+    RegExp(r'^加入相册 (\d+) / (\d+)$'),
+    (match) => 'Added to album ${match[1]} / ${match[2]}',
+  ),
+  _TranslationRule(
+    RegExp(r'^选中位置 (\d+) · 保留位置 (\d+)$'),
+    (match) => 'Selected ${match[1]} · Kept ${match[2]}',
+  ),
+  _TranslationRule(
+    RegExp(r'^已移入回收站 · (\d+)$'),
+    (match) => 'Moved to Trash · ${match[1]}',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d{4}-\d{2}) · (\d+) 项$'),
+    (match) =>
+        '${match[1]} · ${match[2]} ${match[2] == '1' ? 'item' : 'items'}',
+  ),
+  _TranslationRule(
+    RegExp(r'^读取日期失败：(.+)$'),
+    (match) => 'Could not load dates: ${match[1]}',
+  ),
   _TranslationRule(RegExp(r'^已保存：(.+)$'), (match) => 'Saved: ${match[1]}'),
   _TranslationRule(
     RegExp(r'^已保存 (\d+) 个文件$'),

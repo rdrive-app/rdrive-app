@@ -41,9 +41,12 @@ class MediaActionDock extends StatelessWidget {
                     color: Colors.white.withValues(alpha: 0.38),
                   ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [for (final button in children) button],
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: children,
+                  ),
                 ),
               ),
             ),
@@ -95,7 +98,7 @@ class MediaActionButton extends StatelessWidget {
             scaleOnPress: 0.94,
             opacityOnPress: 0.88,
             child: Container(
-              height: 42,
+              constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
               padding: const EdgeInsets.symmetric(horizontal: 12),
               alignment: Alignment.center,
               child: Row(

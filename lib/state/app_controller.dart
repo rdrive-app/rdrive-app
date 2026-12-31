@@ -87,6 +87,8 @@ class AppController extends ChangeNotifier {
   ThemeMode themeMode = ThemeMode.system;
   RDriveLanguage language = RDriveLanguage.zhHans;
   FilesViewMode filesViewMode = FilesViewMode.list;
+  GalleryScopePreference galleryScopePreference = GalleryScopePreference.all;
+  MediaGridDensity mediaGridDensity = MediaGridDensity.comfortable;
   bool _booted = false;
   bool _usingDeviceCredential = false;
   Future<void> _accountCleanup = Future<void>.value();
@@ -95,6 +97,8 @@ class AppController extends ChangeNotifier {
     if (_booted) return;
     _booted = true;
     final viewModeFuture = viewPreferences.loadFilesViewMode();
+    final galleryScopeFuture = viewPreferences.loadGalleryScope();
+    final mediaGridDensityFuture = viewPreferences.loadMediaGridDensity();
     final backupPreferencesFuture = backup.load(
       syncBackground: startAutomation,
     );
@@ -103,6 +107,8 @@ class AppController extends ChangeNotifier {
     );
     _usingDeviceCredential = snapshot.usesDeviceCredential;
     filesViewMode = await viewModeFuture;
+    galleryScopePreference = await galleryScopeFuture;
+    mediaGridDensity = await mediaGridDensityFuture;
     await backupPreferencesFuture;
     serverUrl = snapshot.serverUrl;
     themeMode = snapshot.themeMode;
@@ -153,6 +159,20 @@ class AppController extends ChangeNotifier {
     }
     phase = AppPhase.loggedOut;
     notifyListeners();
+  }
+
+  Future<void> setGalleryScopePreference(GalleryScopePreference scope) async {
+    if (galleryScopePreference == scope) return;
+    galleryScopePreference = scope;
+    notifyListeners();
+    await viewPreferences.saveGalleryScope(scope);
+  }
+
+  Future<void> setMediaGridDensity(MediaGridDensity density) async {
+    if (mediaGridDensity == density) return;
+    mediaGridDensity = density;
+    notifyListeners();
+    await viewPreferences.saveMediaGridDensity(density);
   }
 
   Future<void> login({

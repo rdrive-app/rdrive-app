@@ -19,6 +19,16 @@ class PhosphorIconsRegular {
     fontFamily: _font,
     matchTextDirection: true,
   );
+  static const squaresFour = IconData(
+    0xe464,
+    fontFamily: _font,
+    matchTextDirection: true,
+  );
+  static const calendarBlank = IconData(
+    0xe10a,
+    fontFamily: _font,
+    matchTextDirection: true,
+  );
   static const listBullets = IconData(
     0xe2f2,
     fontFamily: _font,

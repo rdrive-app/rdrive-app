@@ -152,9 +152,9 @@ class _MapDiscoveryScreenState extends State<MapDiscoveryScreen> {
     );
   }
 
-  Future<void> _openAsset(RDriveMediaAsset asset) {
-    return Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+  Future<void> _openAsset(RDriveMediaAsset asset) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
         builder: (_) => PreviewScreen(
           controller: _controller,
           node: asset.toNode(),
@@ -162,6 +162,7 @@ class _MapDiscoveryScreenState extends State<MapDiscoveryScreen> {
         ),
       ),
     );
+    if (mounted && changed == true) _scheduleReload();
   }
 
   void _handleCluster(MediaMapCluster cluster) {

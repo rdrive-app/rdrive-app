@@ -845,6 +845,19 @@ class BackupController extends ChangeNotifier {
     return unreadable;
   }
 
+  Future<({String result, DateTime checkedAt})?> originalCheck(
+    String assetId,
+  ) async {
+    final epoch = _accountEpoch;
+    final instance = instanceId?.call() ?? '';
+    final owner = ownerId?.call() ?? '';
+    if (instance.isEmpty || owner.isEmpty || _disposed) return null;
+    final key = await deviceKey?.call();
+    if (epoch != _accountEpoch || _disposed || key == null) return null;
+    final check = await db.originalCheck('$instance:$owner:${key.id}', assetId);
+    return epoch == _accountEpoch && !_disposed ? check : null;
+  }
+
   Future<void> reconcileNow({bool restoreFingerprints = false}) async {
     final api = transfers.api;
     final token = api.token;

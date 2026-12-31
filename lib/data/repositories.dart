@@ -9,6 +9,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'api_client.dart';
 import 'local_database.dart';
 import 'models.dart';
+import '../utils/date_range_search.dart';
 import '../utils/source_identity.dart';
 
 class FileListResult {
@@ -126,6 +127,14 @@ class MediaRepository {
       to: to,
       hasLocation: hasLocation,
     );
+  }
+
+  Future<RDriveMediaTimeline> timeline({
+    String kind = 'photo',
+    String timezone = 'UTC',
+    String? month,
+  }) {
+    return api.mediaTimeline(kind: kind, timezone: timezone, month: month);
   }
 
   Future<List<MediaMapCluster>> mapClusters({
@@ -404,6 +413,53 @@ class PhotoRepository {
   Future<Set<String>> failedIds() => db.photoFailedIds();
 
   Future<Set<String>> cloudMissingIds() => db.photoCloudMissingIds();
+
+  Future<Map<String, String>> verifiedBindings() async {
+    final bindings = await db.photoBackupBindings(
+      statuses: const ['backed_up'],
+    );
+    return {for (final binding in bindings) binding.assetId: binding.nodeId};
+  }
+
+  Future<({int start, int end})> assetIndexRange(
+    AssetPathEntity path, {
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    final count = await path.assetCountAsync;
+    if (count == 0) return (start: 0, end: 0);
+    final start = await _firstAssetIndexBefore(
+      path,
+      count,
+      to,
+      inclusive: true,
+    );
+    final end = await _firstAssetIndexBefore(
+      path,
+      count,
+      from,
+      inclusive: false,
+    );
+    return (start: start, end: end < start ? start : end);
+  }
+
+  Future<int> _firstAssetIndexBefore(
+    AssetPathEntity path,
+    int count,
+    DateTime boundary, {
+    required bool inclusive,
+  }) async {
+    return firstDescendingIndex(
+      count,
+      (index) async {
+        final page = await path.getAssetListRange(start: index, end: index + 1);
+        if (page.isEmpty) return DateTime.fromMillisecondsSinceEpoch(0);
+        return page.first.createDateTime;
+      },
+      boundary,
+      inclusive: inclusive,
+    );
+  }
 
   Future<void> markBackedUp(String assetId, String nodeId) =>
       db.markPhotoBackedUp(assetId, nodeId);

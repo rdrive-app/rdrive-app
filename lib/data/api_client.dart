@@ -353,6 +353,13 @@ class ApiClient {
         .toList();
   }
 
+  Future<RDriveNode> fetchNode(String nodeId) async {
+    final data = _map(
+      await _request('GET', '/api/v1/nodes/${Uri.encodeComponent(nodeId)}'),
+    );
+    return RDriveNode.fromJson(data);
+  }
+
   Future<List<RDriveMediaAsset>> listMedia({String? kind}) async {
     final data = _map(
       await _request(
@@ -410,6 +417,65 @@ class ApiClient {
       nextCursor: data['next_cursor']?.toString(),
       hasMore: data['has_more'] as bool? ?? false,
     );
+  }
+
+  Future<MediaLocations> mediaLocations(String assetId) async {
+    final response = await _request(
+      'GET',
+      '/api/v1/media/${Uri.encodeComponent(assetId)}/references',
+    );
+    return MediaLocations.fromJson(assetId, _map(response));
+  }
+
+  Future<Map<String, String>> trashMediaLocations(
+    Map<MediaLocations, Set<String>> selection,
+  ) async {
+    if (selection.isEmpty || selection.length > 200) {
+      throw ArgumentError.value(selection.length, 'selection');
+    }
+    final response = _map(
+      await _request(
+        'POST',
+        '/api/v1/media/batch/trash',
+        body: {
+          'items': [
+            for (final entry in selection.entries)
+              {
+                'asset_id': entry.key.assetId,
+                'revision': entry.key.revision,
+                'node_ids': entry.value.toList(),
+              },
+          ],
+        },
+      ),
+    );
+    return {
+      for (final row in response['results'] as List)
+        row['asset_id'] as String: row['status'] == 'applied'
+            ? 'applied'
+            : row['code'] == 'conflict'
+            ? 'conflict'
+            : 'rejected',
+    };
+  }
+
+  Future<RDriveMediaTimeline> mediaTimeline({
+    String kind = 'photo',
+    String timezone = 'UTC',
+    String? month,
+  }) async {
+    final data = _map(
+      await _request(
+        'GET',
+        '/api/v1/media/timeline',
+        query: {
+          'kind': kind,
+          'tz': timezone,
+          if (month != null && month.isNotEmpty) 'month': month,
+        },
+      ),
+    );
+    return RDriveMediaTimeline.fromJson(data);
   }
 
   Future<List<MediaMapCluster>> mediaMapClusters({
@@ -550,6 +616,20 @@ class ApiClient {
 
   Future<void> trashNode(String nodeId) async {
     await _request('DELETE', '/api/v1/nodes/$nodeId');
+  }
+
+  Future<Set<String>> trashNodes(Iterable<String> nodeIds) async {
+    final ids = nodeIds.toSet().toList(growable: false);
+    if (ids.isEmpty) return const {};
+    final data = _map(
+      await _request('POST', '/api/v1/nodes/batch/trash', body: {'ids': ids}),
+    );
+    final items = data['items'];
+    if (items is! List) return const {};
+    return {
+      for (final item in items.whereType<Map>())
+        RDriveNode.fromJson(Map<String, dynamic>.from(item)).id,
+    };
   }
 
   Future<Map<String, dynamic>> fetchVaultStatus() async {
@@ -881,6 +961,36 @@ class ApiClient {
 
   Future<void> cancelVaultUpload(String uploadId) async {
     await _request('DELETE', '/api/v1/vault/uploads/$uploadId', vault: true);
+  }
+
+  Future<Map<String, dynamic>> saveAlbum(String name, {String? id}) async {
+    return _map(
+      await _request(
+        id == null ? 'POST' : 'PATCH',
+        id == null
+            ? '/api/v1/collections'
+            : '/api/v1/collections/${Uri.encodeComponent(id)}',
+        body: {'name': name, if (id == null) 'description': ''},
+      ),
+    );
+  }
+
+  Future<void> deleteAlbum(String id) async {
+    await _request('DELETE', '/api/v1/collections/${Uri.encodeComponent(id)}');
+  }
+
+  Future<void> removeAlbumMember(String albumId, String assetId) async {
+    await _request(
+      'DELETE',
+      '/api/v1/collections/${Uri.encodeComponent(albumId)}/assets/${Uri.encodeComponent(assetId)}',
+    );
+  }
+
+  Future<void> addToAlbum(String albumId, String assetId) async {
+    await _request(
+      'PUT',
+      '/api/v1/collections/${Uri.encodeComponent(albumId)}/assets/${Uri.encodeComponent(assetId)}',
+    );
   }
 
   Future<List<Map<String, dynamic>>> restoreAlbums() async {

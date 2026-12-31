@@ -15,11 +15,16 @@ import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
 import '../utils/formatters.dart';
+import '../utils/local_media_grouping.dart';
+import '../utils/local_originals.dart';
+import '../utils/media_formats.dart';
+import '../widgets/media_trash_sheet.dart';
 import '../widgets/media_action_dock.dart';
 import '../widgets/media_glass_stage.dart';
 import '../widgets/rdrive_document_view.dart';
 import '../widgets/rdrive_file_icon.dart';
 import '../widgets/rdrive_live_badge.dart';
+import '../widgets/album_picker.dart';
 import '../widgets/rdrive_share_sheet.dart';
 import '../widgets/rdrive_sheets.dart';
 import '../widgets/rdrive_ui.dart';
@@ -33,6 +38,8 @@ class PreviewScreen extends StatefulWidget {
     required this.node,
     this.localPath,
     this.liveMedia,
+    this.localMedia,
+    this.directoryPreview = false,
     this.vault = false,
     this.offlineOnly = false,
     this.vaultParentId,
@@ -42,6 +49,8 @@ class PreviewScreen extends StatefulWidget {
   final RDriveNode node;
   final String? localPath;
   final RDriveMediaAsset? liveMedia;
+  final LocalMediaItem? localMedia;
+  final bool directoryPreview;
   final bool vault;
   final bool offlineOnly;
   final String? vaultParentId;
@@ -282,6 +291,28 @@ class _PreviewScreenState extends State<PreviewScreen> {
     );
   }
 
+  Future<void> _shareLocalOriginal(LocalMediaItem local) async {
+    if (_sharing) return;
+    final origin = SystemShareService.originOf(context);
+    setState(() => _sharing = true);
+    try {
+      final files = await localOriginals(_controller.photos, local);
+      if (!mounted) return;
+      if (files.isEmpty || (local.motion != null && files.length < 2)) {
+        showRDriveToast(context, '无法读取本机原文件', error: true);
+        return;
+      }
+      await SystemShareService.shareFiles(
+        files: files.map((entry) => entry.file).toList(),
+        origin: origin,
+      );
+    } catch (_) {
+      if (mounted) showRDriveToast(context, '分享失败', error: true);
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
+
   Future<void> _share() async {
     final origin = SystemShareService.originOf(context);
     if (widget.vault) {
@@ -358,13 +389,30 @@ class _PreviewScreenState extends State<PreviewScreen> {
       }
       return;
     }
-    final isLive = widget.liveMedia?.isLivePhoto == true;
+    final media = widget.liveMedia;
+    if (media != null) {
+      setState(() => _deleting = true);
+      try {
+        final refresh = await reviewCloudTrash(
+          context,
+          _controller.api,
+          [media],
+          directoryNodes: widget.directoryPreview
+              ? {_node.id, ?media.motionNodeId}
+              : null,
+        );
+        if (mounted && refresh && ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.of(context).pop(true);
+        }
+      } finally {
+        if (mounted) setState(() => _deleting = false);
+      }
+      return;
+    }
     final confirmed = await showConfirmDialog(
       context,
       title: '移入回收站',
-      message: isLive
-          ? '「${_node.name}」及动态视频将移入回收站，可在 Web 端恢复。'
-          : '「${_node.name}」将移入回收站，可在 Web 端恢复。',
+      message: '「${_node.name}」将移入回收站，可在 Web 端恢复。',
       confirmLabel: '移入回收站',
       destructive: true,
     );
@@ -372,15 +420,6 @@ class _PreviewScreenState extends State<PreviewScreen> {
     setState(() => _deleting = true);
     try {
       await _controller.api.trashNode(_node.id);
-      var motionFailed = false;
-      final motionId = widget.liveMedia?.motionNodeId;
-      if (isLive && motionId != null && motionId.isNotEmpty) {
-        try {
-          await _controller.api.trashNode(motionId);
-        } catch (_) {
-          motionFailed = true;
-        }
-      }
       if (_offline != null) {
         try {
           await _controller.offline.removeOffline(_node.id);
@@ -389,11 +428,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
         }
       }
       if (!mounted) return;
-      showRDriveToast(
-        context,
-        motionFailed ? '主文件已移入回收站，动态视频移除失败' : '已移入回收站',
-        error: motionFailed,
-      );
+      showRDriveToast(context, '已移入回收站');
       Navigator.of(context).pop(true);
     } catch (error) {
       _handlePreviewError(error, fallback: '删除失败');
@@ -408,6 +443,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
       controller: _controller,
       node: _node,
       media: widget.liveMedia,
+      localId: widget.localMedia?.primary.id,
     );
   }
 
@@ -497,7 +533,21 @@ class _PreviewScreenState extends State<PreviewScreen> {
                 child: Column(
                   children: [
                     _buildDownloadProgress(colors),
-                    Expanded(child: _buildBody(colors, category)),
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onVerticalDragEnd:
+                            category == RDriveFileCategory.image ||
+                                category == RDriveFileCategory.video
+                            ? (details) {
+                                if ((details.primaryVelocity ?? 0) < -250) {
+                                  _showDetails();
+                                }
+                              }
+                            : null,
+                        child: _buildBody(colors, category),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -595,9 +645,27 @@ class _PreviewScreenState extends State<PreviewScreen> {
           progress: _uploadProgress,
           onTap: _uploading ? null : _pickAndUpload,
         ),
+        if (widget.liveMedia != null && !widget.vault && !widget.offlineOnly)
+          MediaActionButton(
+            icon: PhosphorIconsRegular.folderPlus,
+            label: '加入相册',
+            tooltip: '加入相册',
+            onTap: () =>
+                addCloudMediaToAlbum(context, _controller, [widget.liveMedia!]),
+          ),
+        if (widget.localMedia != null)
+          MediaActionButton(
+            icon: PhosphorIconsRegular.shareFat,
+            label: '本机分享',
+            tooltip: '本机分享',
+            busy: _sharing,
+            onTap: _sharing
+                ? null
+                : () => _shareLocalOriginal(widget.localMedia!),
+          ),
         MediaActionButton(
           icon: PhosphorIconsRegular.shareFat,
-          label: '分享',
+          label: widget.localMedia == null ? '分享' : '云端分享',
           tooltip: shareTip,
           busy: _sharing,
           onTap: _sharing ? null : _share,
@@ -846,11 +914,15 @@ class _ImageSurface extends StatefulWidget {
 class _ImageSurfaceState extends State<_ImageSurface> {
   int _attempt = 0;
 
+  bool get _isRawImage =>
+      rawImageExtensions.contains(fileExtension(widget.node.name));
+
   List<Uri> get _sources {
     final ext = fileExtension(widget.node.name);
     final content = widget.api.contentUri(widget.node.id, vault: widget.vault);
     if (widget.vault) return [content];
     final preview = widget.api.derivativeUri(widget.node.id, 'preview_web');
+    if (rawImageExtensions.contains(ext)) return [preview];
     if (const {'heic', 'heif', 'tif', 'tiff', 'bmp'}.contains(ext)) {
       return [preview, content];
     }
@@ -867,7 +939,7 @@ class _ImageSurfaceState extends State<_ImageSurface> {
         fit: widget.fit,
         gaplessPlayback: true,
         errorBuilder: (context, error, stack) =>
-            const _PreviewError(message: '图片解码失败'),
+            _PreviewError(message: _isRawImage ? '暂无 RAW 预览，可下载原件' : '图片解码失败'),
       );
     }
     final sources = _sources;
@@ -890,7 +962,9 @@ class _ImageSurfaceState extends State<_ImageSurface> {
           });
           return Center(child: RDriveSpinner(size: 24, color: colors.primary));
         }
-        return const _PreviewError(message: '图片加载失败');
+        return _PreviewError(
+          message: _isRawImage ? '暂无 RAW 预览，可下载原件' : '图片加载失败',
+        );
       },
     );
   }

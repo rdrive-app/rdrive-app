@@ -425,6 +425,29 @@ class LocalDatabase {
     await db.delete('transfers', where: 'status = ?', whereArgs: ['completed']);
   }
 
+  Future<({String result, DateTime checkedAt})?> originalCheck(
+    String scope,
+    String assetId,
+  ) async {
+    final sql = await database;
+    final rows = await sql.rawQuery(
+      """
+      SELECT c.result,c.checked_at FROM original_checks c
+      JOIN photo_backup_state p ON p.asset_id=c.asset_id AND p.node_id=c.node_id
+      JOIN media_fingerprints f ON f.asset_id=c.asset_id AND f.role='media' AND f.sha256=c.digest
+      WHERE c.scope=? AND c.asset_id=? AND p.status IN ('backed_up','cloud_missing')
+    """,
+      [scope, assetId],
+    );
+    if (rows.isEmpty) return null;
+    return (
+      result: rows.first['result'] as String,
+      checkedAt: DateTime.fromMillisecondsSinceEpoch(
+        rows.first['checked_at'] as int,
+      ),
+    );
+  }
+
   Future<List<Map<String, Object?>>> originalFingerprints(String scope) async {
     final sql = await database;
     return await sql.rawQuery(

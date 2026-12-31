@@ -12,11 +12,15 @@ import '../widgets/rdrive_media_thumb.dart';
 import '../widgets/rdrive_ui.dart';
 import 'duplicate_media_screen.dart';
 import 'map_discovery_screen.dart';
+import 'cloud_albums_screen.dart';
 import 'media_gallery_screen.dart';
+import 'media_stack_screen.dart';
 import 'preview_screen.dart';
 import 'sync_center_screen.dart';
 
-enum _TimelineRange { all, thisYear, lastYear, thisMonth, located }
+enum _TimelineRange { all, thisYear, lastYear, thisMonth }
+
+enum _MediaKind { all, photo, video }
 
 class DiscoverScreen extends StatefulWidget {
   const DiscoverScreen({
@@ -41,11 +45,16 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   List<MediaDuplicateGroup> _duplicates = const [];
   List<RDriveMediaAsset> _searchResults = const [];
   _TimelineRange _range = _TimelineRange.all;
+  _MediaKind _kind = _MediaKind.all;
+  bool _locatedOnly = false;
   bool _loading = true;
   int _searchGeneration = 0;
+  String _searchQuery = '';
   bool _searching = false;
   bool _searchActive = false;
   bool _searchHasMore = false;
+  bool _loadingMoreSearch = false;
+  String? _searchCursor;
   String? _error;
   String? _searchError;
   bool _started = false;
@@ -111,48 +120,59 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     }
   }
 
-  (DateTime?, DateTime?, bool) _rangeFilter() {
+  (DateTime?, DateTime?) _rangeFilter() {
     final now = DateTime.now();
     return switch (_range) {
-      _TimelineRange.all => (null, null, false),
-      _TimelineRange.thisYear => (DateTime(now.year), null, false),
-      _TimelineRange.lastYear => (
-        DateTime(now.year - 1),
-        DateTime(now.year),
-        false,
-      ),
-      _TimelineRange.thisMonth => (DateTime(now.year, now.month), null, false),
-      _TimelineRange.located => (null, null, true),
+      _TimelineRange.all => (null, null),
+      _TimelineRange.thisYear => (DateTime(now.year), null),
+      _TimelineRange.lastYear => (DateTime(now.year - 1), DateTime(now.year)),
+      _TimelineRange.thisMonth => (DateTime(now.year, now.month), null),
     };
   }
 
   bool get _hasSearchInput =>
-      _searchController.text.trim().isNotEmpty || _range != _TimelineRange.all;
+      _searchController.text.trim().isNotEmpty ||
+      _range != _TimelineRange.all ||
+      _kind != _MediaKind.all ||
+      _locatedOnly;
+
+  String? get _kindFilter => switch (_kind) {
+    _MediaKind.all => null,
+    _MediaKind.photo => 'photo',
+    _MediaKind.video => 'video',
+  };
 
   Future<void> _search() async {
     if (!_hasSearchInput) {
       _clearSearch();
       return;
     }
+    final query = _searchController.text;
     setState(() {
+      _searchQuery = query;
       _searching = true;
       _searchActive = true;
       _searchError = null;
+      _searchCursor = null;
+      _searchHasMore = false;
+      _loadingMoreSearch = false;
     });
     final generation = ++_searchGeneration;
     final filter = _rangeFilter();
     try {
       final page = await _controller.media.listMediaPage(
+        kind: _kindFilter,
         limit: 100,
-        query: _searchController.text,
+        query: _searchQuery,
         from: filter.$1,
         to: filter.$2,
-        hasLocation: filter.$3,
+        hasLocation: _locatedOnly,
       );
       if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _searchResults = page.items;
-        _searchHasMore = page.hasMore;
+        _searchCursor = page.nextCursor;
+        _searchHasMore = page.hasMore && page.nextCursor != null;
         _searching = false;
       });
     } on ApiException catch (error) {
@@ -162,6 +182,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         _searching = false;
         _searchResults = const [];
         _searchError = error.message;
+        _searchCursor = null;
+        _searchHasMore = false;
       });
     } catch (error) {
       if (!mounted || generation != _searchGeneration) return;
@@ -169,17 +191,71 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         _searching = false;
         _searchResults = const [];
         _searchError = '搜索失败：$error';
+        _searchCursor = null;
+        _searchHasMore = false;
       });
+    }
+  }
+
+  Future<void> _loadMoreSearch() async {
+    final cursor = _searchCursor;
+    if (_searching || _loadingMoreSearch || cursor == null || !_searchHasMore) {
+      return;
+    }
+    final generation = _searchGeneration;
+    final filter = _rangeFilter();
+    setState(() => _loadingMoreSearch = true);
+    try {
+      final page = await _controller.media.listMediaPage(
+        kind: _kindFilter,
+        cursor: cursor,
+        limit: 100,
+        query: _searchQuery,
+        from: filter.$1,
+        to: filter.$2,
+        hasLocation: _locatedOnly,
+      );
+      if (!mounted || generation != _searchGeneration) return;
+      final ids = _searchResults.map((item) => item.id).toSet();
+      setState(() {
+        _searchResults = [
+          ..._searchResults,
+          ...page.items.where((item) => ids.add(item.id)),
+        ];
+        _searchCursor = page.nextCursor;
+        _searchHasMore =
+            page.hasMore &&
+            page.nextCursor != null &&
+            page.nextCursor != cursor;
+        _loadingMoreSearch = false;
+      });
+    } on ApiException catch (error) {
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() => _loadingMoreSearch = false);
+      if (error.isUnauthorized) {
+        _controller.handleUnauthorized();
+      } else {
+        showRDriveToast(context, error.message, error: true);
+      }
+    } catch (_) {
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() => _loadingMoreSearch = false);
+      showRDriveToast(context, '加载更多失败', error: true);
     }
   }
 
   void _clearSearch() {
     _searchGeneration++;
     _searchHasMore = false;
+    _loadingMoreSearch = false;
+    _searchCursor = null;
+    _searchQuery = '';
     _searchController.clear();
     FocusScope.of(context).unfocus();
     setState(() {
       _range = _TimelineRange.all;
+      _kind = _MediaKind.all;
+      _locatedOnly = false;
       _searchActive = false;
       _searching = false;
       _searchResults = const [];
@@ -197,9 +273,20 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     unawaited(_search());
   }
 
-  Future<void> _openAsset(RDriveMediaAsset asset) {
-    return Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+  void _setKind(_MediaKind value) {
+    setState(() => _kind = value);
+    unawaited(_search());
+  }
+
+  void _toggleLocated() {
+    setState(() => _locatedOnly = !_locatedOnly);
+    unawaited(_search());
+  }
+
+  Future<void> _openAsset(RDriveMediaAsset asset) async {
+    final generation = _searchGeneration;
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
         builder: (_) => PreviewScreen(
           controller: _controller,
           node: asset.toNode(),
@@ -207,6 +294,35 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         ),
       ),
     );
+    if (!mounted ||
+        changed != true ||
+        generation != _searchGeneration ||
+        !_searchActive) {
+      return;
+    }
+    try {
+      final refs = await _controller.api.mediaLocations(asset.id);
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() {
+        _searchResults = [
+          for (final item in _searchResults)
+            if (item.id == asset.id) asset.withCurrentLocations(refs) else item,
+        ];
+      });
+    } on ApiException catch (error) {
+      if (!mounted || generation != _searchGeneration) return;
+      if (error.isNotFound || error.isGone) {
+        setState(
+          () => _searchResults = _searchResults
+              .where((item) => item.id != asset.id)
+              .toList(),
+        );
+      } else if (error.isUnauthorized) {
+        _controller.handleUnauthorized();
+      } else {
+        showRDriveToast(context, error.message, error: true);
+      }
+    }
   }
 
   Future<void> _openMemory(MediaMemoryGroup memory) {
@@ -222,17 +338,13 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     );
   }
 
-  Future<void> _openStack(MediaStackGroup stack) {
-    return Navigator.of(context).push<void>(
+  Future<void> _openStack(MediaStackGroup stack) async {
+    await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => MediaGalleryScreen(
-          controller: _controller,
-          title: stack.title,
-          subtitle: '${stack.items.length} 项',
-          items: stack.items,
-        ),
+        builder: (_) => MediaStackScreen(controller: _controller, stack: stack),
       ),
     );
+    if (mounted) unawaited(_load());
   }
 
   Future<void> _openMap() {
@@ -271,6 +383,16 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             RDriveTopBar(
               title: '发现',
               actions: [
+                RDriveIconButton(
+                  icon: PhosphorIconsRegular.images,
+                  tooltip: '云端相册',
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          CloudAlbumsScreen(controller: _controller),
+                    ),
+                  ),
+                ),
                 RDriveIconButton(
                   icon: PhosphorIconsRegular.arrowClockwise,
                   tooltip: '刷新',
@@ -373,6 +495,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   hintText: '搜索文件名、相机、创作者…',
                   prefixIcon: PhosphorIconsRegular.magnifyingGlass,
                   textInputAction: TextInputAction.search,
+                  onChanged: (_) {
+                    if (mounted) setState(() {});
+                  },
                   onSubmitted: (_) => unawaited(_search()),
                   suffix: _hasSearchInput
                       ? RDriveIconButton(
@@ -427,8 +552,33 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                 const SizedBox(width: 7),
                 RDriveFilterChip(
                   label: '带位置',
-                  selected: _range == _TimelineRange.located,
-                  onTap: () => _setRange(_TimelineRange.located),
+                  selected: _locatedOnly,
+                  onTap: _toggleLocated,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 7),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                RDriveFilterChip(
+                  label: '全部类型',
+                  selected: _kind == _MediaKind.all,
+                  onTap: () => _setKind(_MediaKind.all),
+                ),
+                const SizedBox(width: 7),
+                RDriveFilterChip(
+                  label: '图片',
+                  selected: _kind == _MediaKind.photo,
+                  onTap: () => _setKind(_MediaKind.photo),
+                ),
+                const SizedBox(width: 7),
+                RDriveFilterChip(
+                  label: '视频',
+                  selected: _kind == _MediaKind.video,
+                  onTap: () => _setKind(_MediaKind.video),
                 ),
               ],
             ),
@@ -450,7 +600,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         icon: PhosphorIconsRegular.warningCircle,
         title: '搜索失败',
         message: _searchError,
-        action: RDriveButton(label: '重试', compact: true, onPressed: _search),
+        action: RDriveButton(
+          label: '重试',
+          compact: true,
+          onPressed: _searching ? null : _search,
+        ),
       );
     }
     if (_searchResults.isEmpty) {
@@ -529,10 +683,13 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         if (_searchHasMore)
           Padding(
             padding: const EdgeInsets.only(top: 10),
-            child: Text(
-              '仅显示前 ${_searchResults.length} 项',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11.5, color: colors.mutedForeground),
+            child: Center(
+              child: RDriveButton(
+                label: '加载更多',
+                compact: true,
+                loading: _loadingMoreSearch,
+                onPressed: _loadingMoreSearch ? null : _loadMoreSearch,
+              ),
             ),
           ),
       ],

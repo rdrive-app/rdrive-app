@@ -16,6 +16,7 @@ import '../widgets/rdrive_file_icon.dart';
 import '../widgets/rdrive_live_badge.dart';
 import '../widgets/rdrive_sheets.dart';
 import '../widgets/rdrive_ui.dart';
+import '../widgets/media_trash_sheet.dart';
 import 'preview_screen.dart';
 import 'vault_screen.dart';
 
@@ -380,6 +381,17 @@ class _FilesScreenState extends State<FilesScreen> {
 
   Future<void> _deleteEntry(RDriveDisplayNode entry) async {
     final node = entry.node;
+    final media = entry.media;
+    if (media != null) {
+      final refresh = await reviewCloudTrash(
+        context,
+        _controller.api,
+        [media],
+        directoryNodes: {node.id, ?entry.motionNode?.id},
+      );
+      if (mounted && refresh) await _load(silent: true);
+      return;
+    }
     final confirmed = await showConfirmDialog(
       context,
       title: '移入回收站',
@@ -390,10 +402,6 @@ class _FilesScreenState extends State<FilesScreen> {
     if (confirmed != true || !mounted) return;
     try {
       await _controller.api.trashNode(node.id);
-      final motionNode = entry.motionNode;
-      if (motionNode != null) {
-        await _controller.api.trashNode(motionNode.id);
-      }
       if (node.id == _currentFolderId) {
         _goBack();
       } else if (_searching) {
@@ -422,6 +430,7 @@ class _FilesScreenState extends State<FilesScreen> {
           controller: _controller,
           node: node,
           liveMedia: liveMedia,
+          directoryPreview: true,
         ),
       ),
     );

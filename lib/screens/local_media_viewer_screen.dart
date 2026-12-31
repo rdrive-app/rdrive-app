@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:rdrive_app/widgets/rdrive_material.dart';
-import 'package:path/path.dart' as p;
 import 'package:photo_manager/photo_manager.dart';
 import 'package:video_player/video_player.dart';
 
@@ -15,6 +14,7 @@ import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
 import '../utils/formatters.dart';
+import '../utils/local_originals.dart';
 import '../utils/local_media_grouping.dart';
 import '../utils/media_formats.dart';
 import '../widgets/media_action_dock.dart';
@@ -92,37 +92,8 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
     return item.components.every((asset) => widget.backedUp.contains(asset.id));
   }
 
-  Future<List<_LocalOriginFile>> _originFiles(LocalMediaItem item) async {
-    final primary = item.primary;
-    final files = await widget.photos.originFiles(primary);
-    final image = files?.image;
-    if (image == null) return const [];
-    final result = <_LocalOriginFile>[
-      _LocalOriginFile(
-        file: image,
-        name: primary.title?.trim().isNotEmpty == true
-            ? primary.title!.trim()
-            : p.basename(image.path),
-      ),
-    ];
-    File? motion = files?.motion;
-    final motionAsset = item.motion;
-    if (motionAsset != null) {
-      final paired = await widget.photos.originFile(motionAsset);
-      if (paired != null) motion = paired;
-    }
-    if (motion != null && motion.path != image.path && item.isLivePhoto) {
-      result.add(
-        _LocalOriginFile(
-          file: motion,
-          name: motionAsset?.title?.trim().isNotEmpty == true
-              ? motionAsset!.title!.trim()
-              : p.basename(motion.path),
-        ),
-      );
-    }
-    return result;
-  }
+  Future<List<LocalOriginFile>> _originFiles(LocalMediaItem item) =>
+      localOriginals(widget.photos, item);
 
   Future<void> _downloadCurrent(LocalMediaItem item) async {
     if (_downloading) return;
@@ -352,6 +323,8 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
                       tooltip: '详细信息',
                       onPressed: () => showLocalMediaMetadataSheet(
                         context,
+                        controller: widget.controller,
+                        motion: item.motion,
                         asset: asset,
                         photos: widget.photos,
                         backedUp: backedUp,
@@ -361,19 +334,34 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
                 ),
               ),
               Expanded(
-                child: PageView.builder(
-                  controller: _pageController,
-                  itemCount: _assets.length,
-                  onPageChanged: (value) => setState(() => _index = value),
-                  itemBuilder: (context, index) {
-                    final item = _assets[index];
-                    return _LocalMediaPage(
-                      key: ValueKey(item.primary.id),
-                      item: item,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onVerticalDragEnd: (details) {
+                    if ((details.primaryVelocity ?? 0) >= -250) return;
+                    final current = _assets[_index];
+                    showLocalMediaMetadataSheet(
+                      context,
+                      controller: widget.controller,
+                      motion: current.motion,
+                      asset: current.primary,
                       photos: widget.photos,
-                      active: index == _index,
+                      backedUp: _isBackedUp(current),
                     );
                   },
+                  child: PageView.builder(
+                    controller: _pageController,
+                    itemCount: _assets.length,
+                    onPageChanged: (value) => setState(() => _index = value),
+                    itemBuilder: (context, index) {
+                      final item = _assets[index];
+                      return _LocalMediaPage(
+                        key: ValueKey(item.primary.id),
+                        item: item,
+                        photos: widget.photos,
+                        active: index == _index,
+                      );
+                    },
+                  ),
                 ),
               ),
               MediaActionDock(
@@ -385,13 +373,14 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
                     busy: _downloading,
                     onTap: _downloading ? null : () => _downloadCurrent(item),
                   ),
-                  MediaActionButton(
-                    icon: PhosphorIconsRegular.uploadSimple,
-                    label: '上传',
-                    tooltip: '上传到云盘',
-                    busy: _uploading,
-                    onTap: _uploading ? null : () => _uploadCurrent(item),
-                  ),
+                  if (!backedUp)
+                    MediaActionButton(
+                      icon: PhosphorIconsRegular.uploadSimple,
+                      label: '上传',
+                      tooltip: '上传到云盘',
+                      busy: _uploading,
+                      onTap: _uploading ? null : () => _uploadCurrent(item),
+                    ),
                   MediaActionButton(
                     icon: PhosphorIconsRegular.shareFat,
                     label: '分享',
@@ -694,7 +683,7 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
                               duration: const Duration(milliseconds: 240),
                               curve: Curves.easeOutCubic,
                               child: FittedBox(
-                                fit: BoxFit.contain,
+                                fit: BoxFit.cover,
                                 child: SizedBox(
                                   width: videoSize.width,
                                   height: videoSize.height,
@@ -914,13 +903,6 @@ class _LocalVideoViewState extends State<_LocalVideoView> {
       },
     );
   }
-}
-
-class _LocalOriginFile {
-  const _LocalOriginFile({required this.file, required this.name});
-
-  final File file;
-  final String name;
 }
 
 String _assetTitle(LocalMediaItem item) {

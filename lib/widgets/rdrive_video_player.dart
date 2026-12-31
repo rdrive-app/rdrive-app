@@ -635,16 +635,23 @@ class _RDriveVideoControlsState extends State<_RDriveVideoControls> {
                               onPressed: _togglePlayback,
                             ),
                             const SizedBox(width: 3),
-                            Text(
-                              '${formatDuration(state.currentPosition)} / ${formatDuration(state.duration)}',
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                color: Colors.white,
-                                fontWeight: FontWeight.w500,
-                                fontFeatures: [FontFeature.tabularFigures()],
+                            Expanded(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  '${formatDuration(state.currentPosition)} / ${formatDuration(state.duration)}',
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w500,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
-                            const Spacer(),
                             _VolumeControl(
                               volume: state.volume,
                               color: colors.primary,
@@ -810,7 +817,9 @@ class _VolumeControl extends StatelessWidget {
         const SizedBox(width: 2),
         LayoutBuilder(
           builder: (context, _) {
-            const width = 56.0;
+            final width = (MediaQuery.sizeOf(context).width * 0.14)
+                .clamp(32.0, 56.0)
+                .toDouble();
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapDown: (details) =>

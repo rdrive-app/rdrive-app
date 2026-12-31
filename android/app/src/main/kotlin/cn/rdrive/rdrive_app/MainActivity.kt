@@ -14,6 +14,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Collections
+import java.util.TimeZone
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -142,6 +143,7 @@ class MainActivity : FlutterActivity() {
         return mapOf(
             "charging" to charging,
             "batteryLevel" to batteryLevel,
+            "timeZoneId" to TimeZone.getDefault().id,
         )
     }
 

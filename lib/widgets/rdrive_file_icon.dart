@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
+import '../utils/media_formats.dart';
 
 enum RDriveFileCategory {
   folder,
@@ -144,7 +145,9 @@ RDriveFileCategory fileCategoryFor(String name, {bool isFolder = false}) {
   if (lower == 'dockerfile' || lower == 'makefile') {
     return RDriveFileCategory.code;
   }
-  if (_imageExts.contains(ext)) return RDriveFileCategory.image;
+  if (_imageExts.contains(ext) || rawImageExtensions.contains(ext)) {
+    return RDriveFileCategory.image;
+  }
   if (_videoExts.contains(ext)) return RDriveFileCategory.video;
   if (_audioExts.contains(ext)) return RDriveFileCategory.audio;
   if (_codeExts.contains(ext)) return RDriveFileCategory.code;
@@ -208,6 +211,7 @@ String? mimeForName(String name) {
     'dart' => 'text/x-dart',
     'rs' => 'text/x-rust',
     'py' => 'text/x-python',
+    _ when rawImageExtensions.contains(ext) => 'image/x-raw',
     _ => null,
   };
 }
