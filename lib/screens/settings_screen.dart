@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -14,6 +15,7 @@ import '../utils/formatters.dart';
 import '../widgets/rdrive_sheets.dart';
 import '../widgets/rdrive_ui.dart';
 import 'avatar_crop_screen.dart';
+import 'backup_guide_screen.dart';
 import 'endpoint_settings_screen.dart';
 import 'sync_albums_screen.dart';
 import 'sync_center_screen.dart';
@@ -23,6 +25,7 @@ enum _Section {
   general('通用设置', PhosphorIconsRegular.gearSix),
   network('网络设置', PhosphorIconsRegular.link),
   sync('同步设置', PhosphorIconsRegular.arrowClockwise),
+  background('后台保活', PhosphorIconsRegular.batteryCharging),
   storage('存储与缓存', PhosphorIconsRegular.hardDrives),
   about('关于', PhosphorIconsRegular.info);
 
@@ -50,7 +53,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => SettingsScreen._page(_controller, section),
+        builder: (_) => section == _Section.background
+            ? const BackupGuideScreen()
+            : SettingsScreen._page(_controller, section),
       ),
     );
   }
@@ -387,24 +392,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                             child: Column(
                               children: [
-                                for (final section in _Section.values) ...[
-                                  if (section.index > 0)
-                                    _SettingDivider(color: colors.border),
-                                  _SettingNavRow(
-                                    icon: section.icon,
-                                    title: section.title,
-                                    value: switch (section) {
-                                      _Section.network =>
-                                        network.route == EndpointRoute.private
-                                            ? '内网'
-                                            : '外网',
-                                      _Section.sync =>
-                                        prefs.autoBackupEnabled ? '已开启' : '已关闭',
-                                      _ => '',
-                                    },
-                                    onTap: () => _openSection(section),
-                                  ),
-                                ],
+                                for (final section in _Section.values)
+                                  if (section != _Section.background ||
+                                      Platform.isAndroid) ...[
+                                    if (section.index > 0)
+                                      _SettingDivider(color: colors.border),
+                                    _SettingNavRow(
+                                      icon: section.icon,
+                                      title: section.title,
+                                      value: switch (section) {
+                                        _Section.network =>
+                                          network.route == EndpointRoute.private
+                                              ? '内网'
+                                              : '外网',
+                                        _Section.sync =>
+                                          prefs.autoBackupEnabled
+                                              ? '已开启'
+                                              : '已关闭',
+                                        _ => '',
+                                      },
+                                      onTap: () => _openSection(section),
+                                    ),
+                                  ],
                               ],
                             ),
                           ),

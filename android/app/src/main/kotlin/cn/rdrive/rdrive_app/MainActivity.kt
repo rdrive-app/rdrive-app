@@ -4,6 +4,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.PowerManager
+import android.provider.Settings
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import cn.rdrive.rdrive_app.background.BackgroundScheduler
@@ -101,10 +103,38 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "read" -> result.success(readDeviceState())
+                "backupGuide" -> {
+                    val power = getSystemService(POWER_SERVICE) as PowerManager
+                    result.success(mapOf(
+                        "manufacturer" to android.os.Build.MANUFACTURER,
+                        "exempt" to power.isIgnoringBatteryOptimizations(packageName),
+                    ))
+                }
+                "openBackupSettings" -> result.success(openBackupSettings(call.arguments as? String))
                 else -> result.notImplemented()
             }
         }
         handleShareIntent(intent)
+    }
+
+    private fun openBackupSettings(target: String?): Boolean {
+        val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        val routes = when (target) {
+            "battery" -> listOf(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), details)
+            "startup" -> listOf(Intent(Settings.ACTION_SETTINGS), details)
+            "app" -> listOf(details, Intent(Settings.ACTION_SETTINGS))
+            else -> return false
+        }
+        return routes.any { route ->
+            try {
+                startActivity(route)
+                true
+            } catch (_: android.content.ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
