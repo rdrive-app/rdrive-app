@@ -100,6 +100,9 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
   double? _lastViewportWidth;
   Locale? _lastLocale;
   Brightness? _lastBrightness;
+  _MediaAnchor? _visibleAnchor;
+  bool _restoringAnchor = false;
+  int _anchorRestoreGeneration = 0;
   String? _error;
 
   AppController get _controller => widget.controller;
@@ -182,6 +185,14 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
+    if (!_restoringAnchor &&
+        position.hasContentDimensions &&
+        position.hasViewportDimension) {
+      final anchor = _captureAnchor();
+      if (anchor != null) {
+        _visibleAnchor = anchor;
+      }
+    }
     if (position.pixels >= position.maxScrollExtent - 400) {
       if (_scope != _GalleryScope.cloud) {
         unawaited(_loadMore());
@@ -1002,10 +1013,21 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
         (_lastViewportWidth != viewport.size.width ||
             _lastLocale != locale ||
             _lastBrightness != brightness)) {
-      final anchor = _captureAnchor();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _restoreAnchorNow(anchor?.id);
-      });
+      final anchor = _visibleAnchor ?? _captureAnchor();
+      if (anchor == null) {
+        _restoringAnchor = false;
+      } else {
+        final generation = ++_anchorRestoreGeneration;
+        _restoringAnchor = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || generation != _anchorRestoreGeneration) return;
+          _restoreAnchorAfterLayout(
+            anchor,
+            center: true,
+            generation: generation,
+          );
+        });
+      }
     }
     _lastViewportWidth = viewport.size.width;
     _lastLocale = locale;
@@ -2177,27 +2199,46 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
 
   void _restoreAnchor(_MediaAnchor? anchor, {bool center = false}) {
     if (anchor == null) return;
-    final oldCenter = anchor.offset;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final newCenter = _tileOffsets[anchor.id];
-      if (center &&
-          oldCenter != null &&
-          newCenter != null &&
-          _scrollController.hasClients) {
-        final position = _scrollController.position;
-        _scrollController.jumpTo(
-          (position.pixels + newCenter - oldCenter)
-              .clamp(0.0, position.maxScrollExtent)
-              .toDouble(),
-        );
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _restoreAnchorNow(anchor.id, center: true);
-        });
-      } else {
-        _restoreAnchorNow(anchor.id, center: center);
-      }
+      if (mounted) _restoreAnchorAfterLayout(anchor, center: center);
     });
+  }
+
+  void _restoreAnchorAfterLayout(
+    _MediaAnchor? anchor, {
+    bool center = false,
+    int? generation,
+  }) {
+    if (anchor == null) {
+      if (generation != null) _restoringAnchor = false;
+      return;
+    }
+    final oldCenter = anchor.offset;
+    final newCenter = _tileOffsets[anchor.id];
+    if (center &&
+        oldCenter != null &&
+        newCenter != null &&
+        _scrollController.hasClients) {
+      final position = _scrollController.position;
+      _scrollController.jumpTo(
+        (position.pixels + newCenter - oldCenter)
+            .clamp(0.0, position.maxScrollExtent)
+            .toDouble(),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            (generation != null && generation != _anchorRestoreGeneration)) {
+          return;
+        }
+        _restoreAnchorNow(anchor.id, center: true);
+        _visibleAnchor = (id: anchor.id, offset: _tileOffsets[anchor.id]);
+        if (generation != null) _restoringAnchor = false;
+      });
+    } else {
+      _restoreAnchorNow(anchor.id, center: center);
+      _visibleAnchor = (id: anchor.id, offset: _tileOffsets[anchor.id]);
+      if (generation != null) _restoringAnchor = false;
+    }
   }
 
   void _restoreAnchorNow(String? id, {bool center = false}) {
