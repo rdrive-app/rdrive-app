@@ -77,11 +77,12 @@ class MainActivity : FlutterActivity() {
                     }
                     "releaseShare" -> {
                         val path = call.arguments as? String
-                        val file = path?.let { File(it) }
+                        val inbox = File(filesDir, "shared_inbox").canonicalFile
+                        val file = path?.let { File(it).canonicalFile }
                         val batch = file?.parentFile
                         if (path != null) shareInbox.edit().remove(path).apply()
-                        if (file != null && batch != null && batch.parentFile == File(filesDir, "shared_inbox") &&
-                            file.canonicalFile == file.absoluteFile && file.isFile) {
+                        if (file != null && batch != null && batch.parentFile == inbox &&
+                            file.isFile) {
                             file.delete()
                             batch.delete()
                         }
