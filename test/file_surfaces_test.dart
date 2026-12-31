@@ -6,7 +6,7 @@ import 'package:rdrive_app/widgets/rdrive_file_surfaces.dart';
 import 'package:rdrive_app/widgets/rdrive_ui.dart';
 
 void main() {
-  testWidgets('quick access tiles form a compact three-column grid', (
+  testWidgets('quick access tiles form a compact four-column row', (
     tester,
   ) async {
     var tapped = 0;
@@ -19,7 +19,7 @@ void main() {
               width: 379,
               child: RDriveQuickAccessGrid(
                 actions: [
-                  for (final label in ['最近访问', '收藏', '回收站', '我的分享', '离线可用'])
+                  for (final label in ['最近访问', '收藏', '回收站', '我的分享'])
                     RDriveQuickAction(
                       label: label,
                       icon: PhosphorIconsRegular.folder,
@@ -46,16 +46,15 @@ void main() {
     final favorite = tile('收藏');
     final trash = tile('回收站');
     final shares = tile('我的分享');
-    final offline = tile('离线可用');
     expect(recent.height, closeTo(72, 0.01));
     expect(favorite.width, closeTo(recent.width, 0.01));
     expect(recent.top, closeTo(favorite.top, 0.01));
     expect(recent.top, closeTo(trash.top, 0.01));
     expect(recent.left, lessThan(favorite.left));
     expect(favorite.left, lessThan(trash.left));
-    expect(shares.left, closeTo(recent.left, 0.01));
-    expect(shares.top, greaterThan(recent.bottom));
-    expect(offline.left, closeTo(favorite.left, 0.01));
+    expect(trash.left, lessThan(shares.left));
+    expect(shares.top, closeTo(recent.top, 0.01));
+    expect(find.text('离线可用'), findsNothing);
 
     await tester.tap(find.text('我的分享'));
     expect(tapped, 1);

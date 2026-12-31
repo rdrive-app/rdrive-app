@@ -12,7 +12,6 @@ import '../widgets/rdrive_media_thumb.dart';
 import '../widgets/rdrive_ui.dart';
 import 'duplicate_media_screen.dart';
 import 'map_discovery_screen.dart';
-import 'cloud_albums_screen.dart';
 import 'media_gallery_screen.dart';
 import 'media_stack_screen.dart';
 import 'preview_screen.dart';
@@ -383,16 +382,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             RDriveTopBar(
               title: '发现',
               actions: [
-                RDriveIconButton(
-                  icon: PhosphorIconsRegular.images,
-                  tooltip: '云端相册',
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          CloudAlbumsScreen(controller: _controller),
-                    ),
-                  ),
-                ),
                 RDriveIconButton(
                   icon: PhosphorIconsRegular.arrowClockwise,
                   tooltip: '刷新',

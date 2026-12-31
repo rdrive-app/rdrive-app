@@ -25,7 +25,6 @@ import 'trash_screen.dart';
 import '../widgets/rdrive_ui.dart';
 import '../widgets/media_trash_sheet.dart';
 import 'preview_screen.dart';
-import 'offline_screen.dart';
 import 'vault_screen.dart';
 
 class _LocatedFiles extends StatefulWidget {
@@ -518,24 +517,6 @@ class _FilesScreenState extends State<FilesScreen> {
         builder: (_) => SharesScreen(controller: _controller),
       ),
     );
-  }
-
-  Future<void> _openOffline() async {
-    final colors = RDriveColors.of(context);
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          backgroundColor: colors.background,
-          body: SafeArea(
-            child: OfflineScreen(
-              controller: _controller,
-              onOpenSettings: widget.onOpenSettings,
-            ),
-          ),
-        ),
-      ),
-    );
-    if (mounted) await _fetchOfflineIds();
   }
 
   void _openFolder(RDriveNode node) {
@@ -1278,7 +1259,6 @@ class _FilesScreenState extends State<FilesScreen> {
 
     final headers = <Widget>[];
     if (!_searching && _currentFolderId == null) {
-      headers.add(_StorageCard(controller: _controller));
       headers.add(
         RDriveQuickAccessGrid(
           actions: [
@@ -1306,15 +1286,11 @@ class _FilesScreenState extends State<FilesScreen> {
               color: colors.fileAudio,
               onTap: _openShares,
             ),
-            RDriveQuickAction(
-              label: '离线可用',
-              icon: PhosphorIconsRegular.cloudArrowDown,
-              color: colors.fileVideo,
-              onTap: _openOffline,
-            ),
           ],
         ),
       );
+      headers.add(const SizedBox(height: 6));
+      headers.add(_StorageCard(controller: _controller));
       headers.add(const SizedBox(height: 8));
     }
     if (_notice != null) {

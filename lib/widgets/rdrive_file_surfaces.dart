@@ -33,7 +33,7 @@ class RDriveQuickAccessGrid extends StatelessWidget {
       padding: EdgeInsets.zero,
       itemCount: actions.length,
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
+        crossAxisCount: 4,
         mainAxisSpacing: 2,
         crossAxisSpacing: 8,
         mainAxisExtent: 72,
