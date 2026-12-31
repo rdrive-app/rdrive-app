@@ -15,6 +15,7 @@ import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
 import '../utils/formatters.dart';
+import '../utils/local_media_grouping.dart';
 import '../utils/media_formats.dart';
 import '../widgets/media_action_dock.dart';
 import '../widgets/media_glass_stage.dart';
@@ -36,7 +37,7 @@ class LocalMediaViewerScreen extends StatefulWidget {
     this.onAssetDeleted,
   });
 
-  final List<AssetEntity> assets;
+  final List<LocalMediaItem> assets;
   final int initialIndex;
   final PhotoRepository photos;
   final Set<String> backedUp;
@@ -49,7 +50,7 @@ class LocalMediaViewerScreen extends StatefulWidget {
 
 class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
   late final PageController _pageController;
-  late final List<AssetEntity> _assets;
+  late final List<LocalMediaItem> _assets;
   late int _index;
   bool _downloading = false;
   bool _uploading = false;
@@ -61,7 +62,7 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
   @override
   void initState() {
     super.initState();
-    _assets = List<AssetEntity>.of(widget.assets);
+    _assets = List<LocalMediaItem>.of(widget.assets);
     _index = _assets.isEmpty
         ? 0
         : widget.initialIndex.clamp(0, _assets.length - 1);
@@ -87,25 +88,68 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
     );
   }
 
-  Future<void> _downloadCurrent(AssetEntity asset) async {
+  bool _isBackedUp(LocalMediaItem item) {
+    return item.components.every((asset) => widget.backedUp.contains(asset.id));
+  }
+
+  Future<List<_LocalOriginFile>> _originFiles(LocalMediaItem item) async {
+    final primary = item.primary;
+    final files = await widget.photos.originFiles(primary);
+    final image = files?.image;
+    if (image == null) return const [];
+    final result = <_LocalOriginFile>[
+      _LocalOriginFile(
+        file: image,
+        name: primary.title?.trim().isNotEmpty == true
+            ? primary.title!.trim()
+            : p.basename(image.path),
+      ),
+    ];
+    File? motion = files?.motion;
+    final motionAsset = item.motion;
+    if (motionAsset != null) {
+      final paired = await widget.photos.originFile(motionAsset);
+      if (paired != null) motion = paired;
+    }
+    if (motion != null && motion.path != image.path && item.isLivePhoto) {
+      result.add(
+        _LocalOriginFile(
+          file: motion,
+          name: motionAsset?.title?.trim().isNotEmpty == true
+              ? motionAsset!.title!.trim()
+              : p.basename(motion.path),
+        ),
+      );
+    }
+    return result;
+  }
+
+  Future<void> _downloadCurrent(LocalMediaItem item) async {
     if (_downloading) return;
     setState(() => _downloading = true);
     try {
-      final files = await widget.photos.originFiles(asset);
-      final source = files?.image;
-      if (source == null) {
+      final files = await _originFiles(item);
+      if (files.isEmpty) {
         if (mounted) showRDriveToast(context, '无法读取本机原文件', error: true);
         return;
       }
-      final name = asset.title?.trim().isNotEmpty == true
-          ? asset.title!.trim()
-          : p.basename(source.path);
-      final result = await _deviceDownloads.saveLocalFile(
-        file: source,
-        name: name,
-      );
-      if (mounted && result != null) {
-        showRDriveToast(context, '已保存：${result.savedName}');
+      var saved = 0;
+      String? lastSavedName;
+      for (final input in files) {
+        final result = await _deviceDownloads.saveLocalFile(
+          file: input.file,
+          name: input.name,
+        );
+        if (result != null) {
+          saved++;
+          lastSavedName = result.savedName;
+        }
+      }
+      if (mounted && saved > 0) {
+        showRDriveToast(
+          context,
+          saved == 1 ? '已保存：$lastSavedName' : '已保存 $saved 个文件',
+        );
       }
     } catch (error) {
       _showError(error, '下载失败');
@@ -114,31 +158,26 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
     }
   }
 
-  Future<void> _uploadCurrent(AssetEntity asset) async {
+  Future<void> _uploadCurrent(LocalMediaItem item) async {
     if (_uploading) return;
     setState(() => _uploading = true);
     try {
-      final files = await widget.photos.originFiles(asset);
-      final source = files?.image;
-      if (source == null) {
+      final files = await _originFiles(item);
+      if (files.isEmpty) {
         if (mounted) showRDriveToast(context, '无法读取本机原文件', error: true);
         return;
       }
-      final candidates = <File>[source];
-      final motion = files?.motion;
-      if (asset.isLivePhoto && motion != null) candidates.add(motion);
-      for (final file in candidates) {
-        final name = p.basename(file.path);
-        final size = await file.length();
+      for (final input in files) {
+        final size = await input.file.length();
         await widget.controller.transfers.enqueueUpload(
-          file: file,
-          name: name,
+          file: input.file,
+          name: input.name,
           sizeBytes: size,
-          mimeType: mimeForName(name) ?? 'application/octet-stream',
+          mimeType: mimeForName(input.name) ?? 'application/octet-stream',
         );
       }
       if (mounted) {
-        showRDriveToast(context, '已加入上传队列 · ${candidates.length} 个文件');
+        showRDriveToast(context, '已加入上传队列 · ${files.length} 个文件');
       }
     } catch (error) {
       _showError(error, '上传失败');
@@ -147,23 +186,19 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
     }
   }
 
-  Future<void> _shareCurrent(AssetEntity asset) async {
+  Future<void> _shareCurrent(LocalMediaItem item) async {
     if (_sharing) return;
     final origin = SystemShareService.originOf(context);
     setState(() => _sharing = true);
     try {
-      final files = await widget.photos.originFiles(asset);
-      final source = files?.image;
-      if (source == null) {
+      final files = await _originFiles(item);
+      if (files.isEmpty) {
         if (mounted) showRDriveToast(context, '无法读取本机原文件', error: true);
         return;
       }
-      final candidates = <File>[source];
-      final motion = files?.motion;
-      if (asset.isLivePhoto && motion != null) candidates.add(motion);
       await SystemShareService.shareFiles(
-        files: candidates,
-        title: _assetTitle(asset),
+        files: files.map((input) => input.file).toList(),
+        title: _assetTitle(item),
         origin: origin,
       );
     } catch (error) {
@@ -173,12 +208,12 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
     }
   }
 
-  Future<void> _deleteCurrent(AssetEntity asset) async {
+  Future<void> _deleteCurrent(LocalMediaItem item) async {
     if (_deleting) return;
-    final backedUp = widget.backedUp.contains(asset.id);
-    final subject = asset.isLivePhoto
+    final backedUp = _isBackedUp(item);
+    final subject = item.isLivePhoto
         ? '这张实况照片及其动态视频'
-        : asset.type == AssetType.video
+        : item.isVideo
         ? '这个视频'
         : '这张照片';
     final confirmed = await showConfirmDialog(
@@ -193,18 +228,28 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
     if (confirmed != true || !mounted) return;
     setState(() => _deleting = true);
     try {
-      final deleted = await PhotoManager.editor.deleteWithIds([asset.id]);
-      if (!mounted || !deleted.contains(asset.id)) return;
+      final ids = item.components.map((asset) => asset.id).toList();
+      final deleted = await PhotoManager.editor.deleteWithIds(ids);
+      if (!mounted || !ids.every(deleted.contains)) {
+        if (mounted) {
+          showRDriveToast(context, '部分文件未能删除，请重试', error: true);
+        }
+        return;
+      }
       final previousIndex = _index;
       setState(() {
-        _assets.removeWhere((item) => item.id == asset.id);
+        _assets.removeWhere(
+          (candidate) => candidate.primary.id == item.primary.id,
+        );
         if (_assets.isEmpty) {
           _index = 0;
         } else if (_index >= _assets.length) {
           _index = _assets.length - 1;
         }
       });
-      widget.onAssetDeleted?.call(asset.id);
+      for (final id in ids) {
+        widget.onAssetDeleted?.call(id);
+      }
       showRDriveToast(context, backedUp ? '已从本机删除，云端备份保留' : '已从本机删除');
       if (_assets.isEmpty) {
         Navigator.of(context).pop();
@@ -238,10 +283,11 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
         ),
       );
     }
-    final asset = _assets[_index];
-    final backedUp = widget.backedUp.contains(asset.id);
-    final title = _assetTitle(asset);
-    final isVideo = asset.type == AssetType.video;
+    final item = _assets[_index];
+    final asset = item.primary;
+    final backedUp = _isBackedUp(item);
+    final title = _assetTitle(item);
+    final isVideo = item.isVideo;
     return Scaffold(
       backgroundColor: colors.shell,
       body: _LocalMediaAmbient(
@@ -280,7 +326,7 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
                             ' · ${formatDateTime(asset.createDateTime.toIso8601String())}'
                             '${isVideo
                                 ? ' · 视频'
-                                : asset.isLivePhoto
+                                : item.isLivePhoto
                                 ? ' · 实况'
                                 : ' · 照片'}',
                             maxLines: 1,
@@ -322,8 +368,8 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
                   itemBuilder: (context, index) {
                     final item = _assets[index];
                     return _LocalMediaPage(
-                      key: ValueKey(item.id),
-                      asset: item,
+                      key: ValueKey(item.primary.id),
+                      item: item,
                       photos: widget.photos,
                       active: index == _index,
                     );
@@ -337,21 +383,21 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
                     label: '下载',
                     tooltip: '下载到设备',
                     busy: _downloading,
-                    onTap: _downloading ? null : () => _downloadCurrent(asset),
+                    onTap: _downloading ? null : () => _downloadCurrent(item),
                   ),
                   MediaActionButton(
                     icon: PhosphorIconsRegular.uploadSimple,
                     label: '上传',
                     tooltip: '上传到云盘',
                     busy: _uploading,
-                    onTap: _uploading ? null : () => _uploadCurrent(asset),
+                    onTap: _uploading ? null : () => _uploadCurrent(item),
                   ),
                   MediaActionButton(
                     icon: PhosphorIconsRegular.shareFat,
                     label: '分享',
                     tooltip: '系统分享',
                     busy: _sharing,
-                    onTap: _sharing ? null : () => _shareCurrent(asset),
+                    onTap: _sharing ? null : () => _shareCurrent(item),
                   ),
 
                   MediaActionButton(
@@ -360,7 +406,7 @@ class _LocalMediaViewerScreenState extends State<LocalMediaViewerScreen> {
                     tooltip: '删除本机文件',
                     busy: _deleting,
                     destructive: true,
-                    onTap: _deleting ? null : () => _deleteCurrent(asset),
+                    onTap: _deleting ? null : () => _deleteCurrent(item),
                   ),
                 ],
               ),
@@ -422,34 +468,33 @@ class _LocalMediaAmbientState extends State<_LocalMediaAmbient> {
 class _LocalMediaPage extends StatelessWidget {
   const _LocalMediaPage({
     super.key,
-    required this.asset,
+    required this.item,
     required this.photos,
     required this.active,
   });
 
-  final AssetEntity asset;
+  final LocalMediaItem item;
   final PhotoRepository photos;
   final bool active;
 
   @override
   Widget build(BuildContext context) {
-    final isVideo = asset.type == AssetType.video;
     return SizedBox.expand(
-      child: isVideo
-          ? _LocalVideoView(asset: asset, active: active)
-          : _LocalPhotoView(asset: asset, photos: photos, active: active),
+      child: item.isVideo
+          ? _LocalVideoView(item: item, active: active)
+          : _LocalPhotoView(item: item, photos: photos, active: active),
     );
   }
 }
 
 class _LocalPhotoView extends StatefulWidget {
   const _LocalPhotoView({
-    required this.asset,
+    required this.item,
     required this.photos,
     required this.active,
   });
 
-  final AssetEntity asset;
+  final LocalMediaItem item;
   final PhotoRepository photos;
   final bool active;
 
@@ -467,7 +512,7 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
   bool _loading = true;
   int _token = 0;
 
-  bool get _live => widget.asset.isLivePhoto && _motion != null;
+  bool get _live => widget.item.isLivePhoto && _motion != null;
 
   @override
   void initState() {
@@ -487,7 +532,7 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
     final token = ++_token;
     PhotoOriginFiles? files;
     try {
-      files = await widget.photos.originFiles(widget.asset);
+      files = await widget.photos.originFiles(widget.item.primary);
     } catch (_) {
       files = null;
     }
@@ -496,8 +541,16 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
       _imageFile = files?.image;
       _loading = false;
     });
-    final motionFile = files?.motion;
-    if (motionFile == null || !widget.asset.isLivePhoto) return;
+    var motionFile = files?.motion;
+    final motionAsset = widget.item.motion;
+    if (motionAsset != null) {
+      try {
+        motionFile = await widget.photos.originFile(motionAsset);
+      } catch (_) {
+        motionFile = null;
+      }
+    }
+    if (motionFile == null || !widget.item.isLivePhoto) return;
     VideoPlayerController? created;
     try {
       created = VideoPlayerController.file(motionFile);
@@ -582,7 +635,7 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
   @override
   Widget build(BuildContext context) {
     final colors = RDriveColors.of(context);
-    final asset = widget.asset;
+    final asset = widget.item.primary;
     final aspect = asset.orientatedHeight > 0
         ? asset.orientatedWidth / asset.orientatedHeight
         : 1.0;
@@ -657,13 +710,13 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
               ),
             ),
           ),
-          if (asset.isLivePhoto || _playing)
+          if (widget.item.isLivePhoto || _playing)
             Positioned(
               left: 12,
               top: 12,
               child: RDriveLiveBadge(overlay: true, active: _playing),
             ),
-          if (asset.isLivePhoto && _videoReady && !_playing)
+          if (widget.item.isLivePhoto && _videoReady && !_playing)
             Positioned(
               left: 12,
               bottom: 12,
@@ -772,9 +825,7 @@ class _ThumbnailFallbackState extends State<_ThumbnailFallback> {
           );
         }
         if (snapshot.connectionState != ConnectionState.done) {
-          return Center(
-            child: RDriveSpinner(size: 20, color: colors.primary),
-          );
+          return Center(child: RDriveSpinner(size: 20, color: colors.primary));
         }
         return Center(
           child: Column(
@@ -788,10 +839,7 @@ class _ThumbnailFallbackState extends State<_ThumbnailFallback> {
               const SizedBox(height: 8),
               Text(
                 '无法预览此图片',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: colors.mutedForeground,
-                ),
+                style: TextStyle(fontSize: 13, color: colors.mutedForeground),
               ),
             ],
           ),
@@ -802,9 +850,9 @@ class _ThumbnailFallbackState extends State<_ThumbnailFallback> {
 }
 
 class _LocalVideoView extends StatefulWidget {
-  const _LocalVideoView({required this.asset, required this.active});
+  const _LocalVideoView({required this.item, required this.active});
 
-  final AssetEntity asset;
+  final LocalMediaItem item;
   final bool active;
 
   @override
@@ -817,14 +865,14 @@ class _LocalVideoViewState extends State<_LocalVideoView> {
   @override
   void initState() {
     super.initState();
-    _future = widget.asset.file;
+    _future = widget.item.primary.file;
   }
 
   @override
   void didUpdateWidget(covariant _LocalVideoView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.asset.id != widget.asset.id) {
-      _future = widget.asset.file;
+    if (oldWidget.item.primary.id != widget.item.primary.id) {
+      _future = widget.item.primary.file;
     }
   }
 
@@ -859,7 +907,7 @@ class _LocalVideoViewState extends State<_LocalVideoView> {
         }
         return RDriveVideoPlayer(
           localPath: file.path,
-          title: _assetTitle(widget.asset),
+          title: _assetTitle(widget.item),
           subtitle: '本机视频',
           active: widget.active,
         );
@@ -868,8 +916,16 @@ class _LocalVideoViewState extends State<_LocalVideoView> {
   }
 }
 
-String _assetTitle(AssetEntity asset) {
-  final title = asset.title?.trim();
+class _LocalOriginFile {
+  const _LocalOriginFile({required this.file, required this.name});
+
+  final File file;
+  final String name;
+}
+
+String _assetTitle(LocalMediaItem item) {
+  final title = item.primary.title?.trim();
   if (title != null && title.isNotEmpty) return title;
-  return asset.type == AssetType.video ? '本机视频' : '本机照片';
+  if (item.isVideo) return '本机视频';
+  return item.isLivePhoto ? '本机实况照片' : '本机照片';
 }

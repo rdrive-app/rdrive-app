@@ -218,8 +218,20 @@ void main() {
     expect(preferences.getString('rdrive_language'), 'en');
     expect(RDriveStrings.translate('已上传 3 张图片'), 'Uploaded 3 images');
     expect(RDriveStrings.translate('30 天'), '30 days');
+    expect(RDriveStrings.translate('1 项 · 655 KB'), '1 item · 655 KB');
+    expect(RDriveStrings.translate('本机可用 4 GB'), '4 GB available on device');
+    expect(
+      RDriveStrings.translate('已处理 11 / 11 · 已跳过 1'),
+      'Processed 11 / 11 · Skipped 1',
+    );
     expect(RDriveStrings.translate('0 个'), '0 albums');
     expect(RDriveStrings.translate('1 个'), '1 album');
+    expect(RDriveStrings.translate('已保存：cover.jpg'), 'Saved: cover.jpg');
+    expect(RDriveStrings.translate('已保存 2 个文件'), 'Saved 2 files');
+    expect(
+      RDriveStrings.translate('部分文件未能删除，请重试'),
+      'Some files could not be deleted. Please try again.',
+    );
   });
 
   test('light and dark themes expose the rdrive design tokens', () {

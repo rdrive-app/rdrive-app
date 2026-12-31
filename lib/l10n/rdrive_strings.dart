@@ -47,6 +47,23 @@ String _plural(int count, String singular, [String? plural]) {
 }
 
 final List<_TranslationRule> _patterns = [
+  _TranslationRule(RegExp(r'^已保存：(.+)$'), (match) => 'Saved: ${match[1]}'),
+  _TranslationRule(
+    RegExp(r'^已保存 (\d+) 个文件$'),
+    (match) => 'Saved ${_plural(int.parse(match[1]!), 'file')}',
+  ),
+  _TranslationRule(
+    RegExp(r'^已处理 (\d+) / (\d+) · 已跳过 (\d+)$'),
+    (match) => 'Processed ${match[1]} / ${match[2]} · Skipped ${match[3]}',
+  ),
+  _TranslationRule(
+    RegExp(r'^(\d+) 项 · (.+)$'),
+    (match) => '${_plural(int.parse(match[1]!), 'item')} · ${match[2]}',
+  ),
+  _TranslationRule(
+    RegExp(r'^本机可用 (.+)$'),
+    (match) => '${match[1]} available on device',
+  ),
   _TranslationRule(
     RegExp(r'^仅处理选中的 (\d+) 项本机原件。'),
     (match) =>

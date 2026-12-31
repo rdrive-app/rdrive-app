@@ -11,6 +11,7 @@ import '../data/models.dart';
 import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
+import '../utils/local_media_grouping.dart';
 import '../utils/media_grouping.dart';
 import '../widgets/rdrive_live_badge.dart';
 import '../widgets/rdrive_ui.dart';
@@ -73,6 +74,20 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
   String? _error;
 
   AppController get _controller => widget.controller;
+
+  List<LocalMediaItem> get _localItems => groupLocalLivePhotos(_assets);
+
+  bool _isBackedUp(LocalMediaItem item) {
+    return item.components.every((asset) => _backedUp.contains(asset.id));
+  }
+
+  bool _hasFailedComponent(LocalMediaItem item) {
+    return item.components.any((asset) => _failed.contains(asset.id));
+  }
+
+  bool _hasMissingComponent(LocalMediaItem item) {
+    return item.components.any((asset) => _missing.contains(asset.id));
+  }
 
   @override
   void initState() {
@@ -367,21 +382,22 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     }
   }
 
-  void _toggleSelect(AssetEntity asset) {
+  void _toggleSelect(LocalMediaItem item) {
     if (_controller.backup.running) return;
+    final id = item.primary.id;
     setState(() {
-      if (_selected.contains(asset.id)) {
-        _selected.remove(asset.id);
+      if (_selected.contains(id)) {
+        _selected.remove(id);
       } else {
-        _selected.add(asset.id);
+        _selected.add(id);
       }
     });
   }
 
-  void _beginSelection([AssetEntity? asset]) {
+  void _beginSelection([LocalMediaItem? item]) {
     if (_controller.backup.running) return;
     setState(() => _selecting = true);
-    if (asset != null) _toggleSelect(asset);
+    if (item != null) _toggleSelect(item);
   }
 
   void _toggleCloudSelect(RDriveMediaAsset asset) {
@@ -406,19 +422,21 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     });
   }
 
-  List<AssetEntity> _filteredLocalAssets() {
-    final result = _assets.where((asset) {
+  List<LocalMediaItem> _filteredLocalItems() {
+    final result = _localItems.where((item) {
       return switch (_filter) {
         _MediaFilter.all => true,
-        _MediaFilter.pending => !_backedUp.contains(asset.id),
-        _MediaFilter.backedUp => _backedUp.contains(asset.id),
-        _MediaFilter.failed => _failed.contains(asset.id),
-        _MediaFilter.missing => _missing.contains(asset.id),
-        _MediaFilter.videos => asset.type == AssetType.video,
-        _MediaFilter.live => asset.isLivePhoto,
+        _MediaFilter.pending => !_isBackedUp(item),
+        _MediaFilter.backedUp => _isBackedUp(item),
+        _MediaFilter.failed => _hasFailedComponent(item),
+        _MediaFilter.missing => _hasMissingComponent(item),
+        _MediaFilter.videos => item.isVideo,
+        _MediaFilter.live => item.isLivePhoto,
       };
     }).toList();
-    result.sort((a, b) => b.createDateTime.compareTo(a.createDateTime));
+    result.sort(
+      (a, b) => b.primary.createDateTime.compareTo(a.primary.createDateTime),
+    );
     return result;
   }
 
@@ -442,11 +460,13 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     return result;
   }
 
-  Future<void> _openLocalViewer(AssetEntity asset) async {
-    final list = _filteredLocalAssets();
-    var index = list.indexWhere((item) => item.id == asset.id);
+  Future<void> _openLocalViewer(LocalMediaItem item) async {
+    final list = _filteredLocalItems();
+    var index = list.indexWhere(
+      (candidate) => candidate.primary.id == item.primary.id,
+    );
     if (index < 0) {
-      list.insert(0, asset);
+      list.insert(0, item);
       index = 0;
     }
     await Navigator.of(context).push(
@@ -511,8 +531,9 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
 
   void _startSelected() {
     if (_controller.backup.running || _selected.isEmpty) return;
-    final list = _assets
-        .where((asset) => _selected.contains(asset.id))
+    final list = _localItems
+        .where((item) => _selected.contains(item.primary.id))
+        .expand((item) => item.components)
         .toList();
     if (list.isEmpty) return;
     setState(() {
@@ -588,14 +609,20 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     final colors = RDriveColors.of(context);
     final backup = _controller.backup;
     final cloudScope = _scope == _GalleryScope.cloud;
+    final localItems = _localItems;
     final localBackupCount = _hasMore
         ? null
-        : _assets.where((asset) => _backedUp.contains(asset.id)).length;
+        : localItems.where(_isBackedUp).length;
     final showSelectionBar =
         (_selecting && _selected.isNotEmpty) || (!cloudScope && backup.running);
     final actionableCount = cloudScope
         ? _selected.length
-        : _selected.where((id) => !_backedUp.contains(id)).length;
+        : localItems
+              .where(
+                (item) =>
+                    _selected.contains(item.primary.id) && !_isBackedUp(item),
+              )
+              .length;
     return Stack(
       children: [
         Column(
@@ -605,7 +632,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
               subtitle: _scope == _GalleryScope.local
                   ? localBackupCount == null
                         ? '本机 $_totalAssets 项'
-                        : '本机 $_totalAssets 项 · 已备份 $localBackupCount 项'
+                        : '本机 ${localItems.length} 项 · 已备份 $localBackupCount 项'
                   : '云端媒体 ${_cloudAssets.length} 项',
               actions: [
                 if (!cloudScope || _cloudAssets.isNotEmpty)
@@ -779,7 +806,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
       return _buildPermissionGate(colors, permission);
     }
     final limited = permission.isLimited;
-    final assets = _filteredLocalAssets();
+    final items = _filteredLocalItems();
 
     return RefreshIndicator(
       onRefresh: () async {
@@ -828,12 +855,12 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                 ),
               ),
             ),
-          if (_loadingAssets && assets.isEmpty)
+          if (_loadingAssets && items.isEmpty)
             const SliverFillRemaining(
               hasScrollBody: false,
               child: Center(child: RDriveSpinner(size: 24)),
             )
-          else if (assets.isEmpty)
+          else if (items.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
               child: RDriveEmptyState(
@@ -849,7 +876,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
               ),
             )
           else ...[
-            ..._buildLocalGroups(assets, colors),
+            ..._buildLocalGroups(items, colors),
             SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.only(
@@ -931,16 +958,18 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
   }
 
   List<Widget> _buildLocalGroups(
-    List<AssetEntity> assets,
+    List<LocalMediaItem> items,
     RDriveColors colors,
   ) {
-    final groups = <String, List<AssetEntity>>{};
-    for (final asset in assets) {
-      groups.putIfAbsent(_dayKey(asset.createDateTime), () => []).add(asset);
+    final groups = <String, List<LocalMediaItem>>{};
+    for (final item in items) {
+      groups
+          .putIfAbsent(_dayKey(item.primary.createDateTime), () => [])
+          .add(item);
     }
     final slivers = <Widget>[];
     for (final entry in groups.entries) {
-      final date = entry.value.first.createDateTime;
+      final date = entry.value.first.primary.createDateTime;
       slivers.add(
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 7),
@@ -1123,11 +1152,12 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     );
   }
 
-  Widget _buildTile(AssetEntity asset, RDriveColors colors) {
-    final backedUp = _backedUp.contains(asset.id);
+  Widget _buildTile(LocalMediaItem item, RDriveColors colors) {
+    final asset = item.primary;
+    final backedUp = _isBackedUp(item);
     final selected = _selected.contains(asset.id);
-    final isVideo = asset.type == AssetType.video;
-    final isLivePhoto = asset.isLivePhoto;
+    final isVideo = item.isVideo;
+    final isLivePhoto = item.isLivePhoto;
     final thumbFuture = _thumbFutures.putIfAbsent(
       asset.id,
       () => _controller.photos.thumbnail(asset, size: 240),
@@ -1135,12 +1165,12 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     return RDrivePressable(
       onTap: () {
         if (_selecting) {
-          _toggleSelect(asset);
+          _toggleSelect(item);
         } else {
-          unawaited(_openLocalViewer(asset));
+          unawaited(_openLocalViewer(item));
         }
       },
-      onLongPress: () => _beginSelection(asset),
+      onLongPress: () => _beginSelection(item),
       scaleOnPress: 0.96,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
