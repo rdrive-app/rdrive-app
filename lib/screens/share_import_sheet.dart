@@ -21,6 +21,7 @@ class _Source {
   String path;
   String? error;
   int? bytes;
+  String? contentSha256;
   bool queued = false;
 }
 
@@ -103,9 +104,11 @@ class _ShareImportSheetState extends State<ShareImportSheet> {
       if (!mounted || files.isEmpty) return;
       final path = files.first.path;
       if (path == null) return;
+      final candidate = _Source(path);
+      await _read(candidate);
       for (final other in _items) {
         if (identical(other, item) || other.error != null) continue;
-        if (await SharedFileIdentity.sameFile(path, other.path)) {
+        if (await _sameFile(candidate, other)) {
           if (!mounted) return;
           await ShareIntentService.finish(item.original, discard: true);
           if (!mounted) return;
@@ -115,12 +118,40 @@ class _ShareImportSheetState extends State<ShareImportSheet> {
       }
       if (!mounted) return;
       item.path = path;
-      await _read(item);
+      item.error = candidate.error;
+      item.bytes = candidate.bytes;
+      item.contentSha256 = candidate.contentSha256;
     } catch (_) {
       item.error = '读取授权已失效';
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<bool> _sameFile(_Source first, _Source second) async {
+    if (first.error != null ||
+        second.error != null ||
+        first.bytes == null ||
+        second.bytes == null) {
+      return false;
+    }
+    final firstPath = SharedFileIdentity.normalizePath(first.path);
+    final secondPath = SharedFileIdentity.normalizePath(second.path);
+    if (p.equals(firstPath, secondPath)) return true;
+    if (p.basename(firstPath) != p.basename(secondPath) ||
+        first.bytes != second.bytes) {
+      return false;
+    }
+    first.contentSha256 ??= await SharedFileIdentity.sha256(File(first.path));
+    second.contentSha256 ??= await SharedFileIdentity.sha256(File(second.path));
+    return SharedFileIdentity.sameSnapshot(
+      firstPath: first.path,
+      firstBytes: first.bytes!,
+      firstSha256: first.contentSha256,
+      secondPath: second.path,
+      secondBytes: second.bytes!,
+      secondSha256: second.contentSha256,
+    );
   }
 
   Future<void> _selectFolder() async {
@@ -158,12 +189,16 @@ class _ShareImportSheetState extends State<ShareImportSheet> {
         }
         final name = p.basename(item.path);
         try {
+          item.contentSha256 ??= await SharedFileIdentity.sha256(
+            File(item.path),
+          );
           await widget.controller.transfers.enqueueUpload(
             file: File(item.path),
             name: name,
             sizeBytes: item.bytes!,
             mimeType: mimeForName(name) ?? 'application/octet-stream',
             parentId: _folder,
+            contentSha256: item.contentSha256,
           );
           item.queued = true;
           widget.queued.add(item.original);

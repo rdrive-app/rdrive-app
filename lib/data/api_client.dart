@@ -69,6 +69,17 @@ class ApiClient {
 
   static const defaultServerUrl = 'http://127.0.0.1:2778';
 
+  static Duration uploadFinalizeTimeout(int sizeBytes) {
+    const minimumServerThroughput = 16 * 1024 * 1024;
+    final transferSeconds = sizeBytes <= 0
+        ? 0
+        : (sizeBytes + minimumServerThroughput - 1) ~/ minimumServerThroughput;
+    var seconds = 120 + transferSeconds;
+    if (seconds < 180) seconds = 180;
+    if (seconds > 1800) seconds = 1800;
+    return Duration(seconds: seconds);
+  }
+
   final http.Client _client;
   String _baseUrl = defaultServerUrl;
   String? _token;
@@ -955,19 +966,27 @@ class ApiClient {
     return UploadPart.fromJson(_map(jsonDecode(text)));
   }
 
-  Future<UploadCheck> checkUpload(String uploadId) async {
+  Future<UploadCheck> checkUpload(String uploadId, {int sizeBytes = 0}) async {
     final data = _map(
-      await _request('POST', '/api/v1/uploads/$uploadId/check'),
+      await _request(
+        'POST',
+        '/api/v1/uploads/$uploadId/check',
+        timeout: uploadFinalizeTimeout(sizeBytes),
+      ),
     );
     return UploadCheck.fromJson(data);
   }
 
-  Future<UploadCheck> checkVaultUpload(String uploadId) async {
+  Future<UploadCheck> checkVaultUpload(
+    String uploadId, {
+    int sizeBytes = 0,
+  }) async {
     final data = _map(
       await _request(
         'POST',
         '/api/v1/vault/uploads/$uploadId/check',
         vault: true,
+        timeout: uploadFinalizeTimeout(sizeBytes),
       ),
     );
     return UploadCheck.fromJson(data);
@@ -1027,14 +1046,15 @@ class ApiClient {
 
   Future<UploadFinalizeResult> completeUpload(
     String uploadId,
-    String policy,
-  ) async {
+    String policy, {
+    int sizeBytes = 0,
+  }) async {
     final data = _map(
       await _request(
         'POST',
         '/api/v1/uploads/$uploadId/complete',
         query: {'policy': policy},
-        timeout: const Duration(minutes: 2),
+        timeout: uploadFinalizeTimeout(sizeBytes),
       ),
     );
     return UploadFinalizeResult.fromJson(data);
@@ -1042,15 +1062,16 @@ class ApiClient {
 
   Future<UploadFinalizeResult> completeVaultUpload(
     String uploadId,
-    String policy,
-  ) async {
+    String policy, {
+    int sizeBytes = 0,
+  }) async {
     final data = _map(
       await _request(
         'POST',
         '/api/v1/vault/uploads/$uploadId/complete',
         query: {'policy': policy},
         vault: true,
-        timeout: const Duration(minutes: 2),
+        timeout: uploadFinalizeTimeout(sizeBytes),
       ),
     );
     return UploadFinalizeResult.fromJson(data);

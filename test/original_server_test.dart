@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:rdrive_app/data/api_client.dart';
 import 'package:rdrive_app/services/original_check.dart';
 
@@ -134,6 +135,41 @@ void main() {
         motion,
       );
       expect(await checkPair(clipDigest), 'partial');
+      Future<void> timeoutPair({required bool deliver}) async {
+        final delayed = ApiClient(
+          client: MockClient((request) async {
+            expect(request.url.path, '/api/v1/media/live-photo/finalize');
+            if (deliver) {
+              final response = await http.post(
+                request.url,
+                headers: request.headers,
+                body: request.bodyBytes,
+              );
+              expect(response.statusCode, 204);
+            }
+            await Future<void>.delayed(const Duration(seconds: 31));
+            return http.Response('', 204);
+          }),
+        )..configure(baseUrl: base, token: api.token);
+        try {
+          await expectLater(
+            delayed.finalizeLivePhoto(
+              imageNodeId: imageNode,
+              motionNodeId: clipNode,
+            ),
+            throwsA(
+              isA<ApiException>().having((e) => e.code, 'code', 'timeout'),
+            ),
+          );
+        } finally {
+          delayed.dispose();
+        }
+      }
+
+      await timeoutPair(deliver: false);
+      expect(await checkPair(clipDigest), 'partial');
+      await timeoutPair(deliver: true);
+      expect(await checkPair(clipDigest), 'uploaded');
       await api.finalizeLivePhoto(
         imageNodeId: imageNode,
         motionNodeId: clipNode,
@@ -152,5 +188,6 @@ void main() {
       expect(await checkPair(clipDigest), 'uploaded');
     },
     skip: binary == null,
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 }

@@ -43,9 +43,16 @@ class VaultUploadService {
       } finally {
         await handle.close();
       }
-      final check = await api.checkVaultUpload(session.id);
+      final check = await api.checkVaultUpload(
+        session.id,
+        sizeBytes: sizeBytes,
+      );
       final policy = check.nameConflict == null ? 'strict' : 'rename';
-      final result = await api.completeVaultUpload(session.id, policy);
+      final result = await api.completeVaultUpload(
+        session.id,
+        policy,
+        sizeBytes: sizeBytes,
+      );
       onProgress?.call(1);
       return result.node;
     } catch (_) {

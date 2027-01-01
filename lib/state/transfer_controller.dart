@@ -475,7 +475,11 @@ class TransferController extends ChangeNotifier {
     final pendingPolicy = _policies[task.id];
     if (pendingPolicy != null && task.sessionId != null) {
       try {
-        final result = await api.completeUpload(task.sessionId!, pendingPolicy);
+        final result = await api.completeUpload(
+          task.sessionId!,
+          pendingPolicy,
+          sizeBytes: task.sizeBytes,
+        );
         _policies.remove(task.id);
         await _completeUpload(task, result, generation);
         return;
@@ -652,7 +656,7 @@ class TransferController extends ChangeNotifier {
     _checkStop(task.id, generation);
     UploadCheck check;
     try {
-      check = await api.checkUpload(session.id);
+      check = await api.checkUpload(session.id, sizeBytes: task.sizeBytes);
       _checkStop(task.id, generation);
     } on ApiException catch (error) {
       final recoverable =
@@ -669,7 +673,11 @@ class TransferController extends ChangeNotifier {
     if (check.nameConflict != null) {
       final auto = task.autoPolicy;
       if (auto != null) {
-        final result = await api.completeUpload(session.id, auto);
+        final result = await api.completeUpload(
+          session.id,
+          auto,
+          sizeBytes: task.sizeBytes,
+        );
         await _completeUpload(task, result, generation);
         return;
       }
@@ -688,7 +696,11 @@ class TransferController extends ChangeNotifier {
     }
     UploadFinalizeResult result;
     try {
-      result = await api.completeUpload(session.id, 'strict');
+      result = await api.completeUpload(
+        session.id,
+        'strict',
+        sizeBytes: task.sizeBytes,
+      );
     } on ApiException catch (error) {
       final recoverable =
           error.statusCode == 400 ||
