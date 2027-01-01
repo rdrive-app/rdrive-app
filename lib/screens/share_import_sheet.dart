@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/models.dart';
 import '../services/share_intent_service.dart';
+import '../services/shared_file_identity.dart';
 import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
 import '../theme/rdrive_icons.dart';
@@ -102,6 +103,17 @@ class _ShareImportSheetState extends State<ShareImportSheet> {
       if (!mounted || files.isEmpty) return;
       final path = files.first.path;
       if (path == null) return;
+      for (final other in _items) {
+        if (identical(other, item) || other.error != null) continue;
+        if (await SharedFileIdentity.sameFile(path, other.path)) {
+          if (!mounted) return;
+          await ShareIntentService.finish(item.original, discard: true);
+          if (!mounted) return;
+          setState(() => _items.remove(item));
+          return;
+        }
+      }
+      if (!mounted) return;
       item.path = path;
       await _read(item);
     } catch (_) {

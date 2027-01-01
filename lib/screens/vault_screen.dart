@@ -150,8 +150,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       showRDriveToast(context, '两次输入的密码不一致', error: true);
       return;
     }
-    if (password.length < 8) {
-      showRDriveToast(context, '私密空间密码至少需要 8 个字符', error: true);
+    if (password.length < 6) {
+      showRDriveToast(context, '私密空间密码至少需要 6 个字符', error: true);
       return;
     }
     setState(() => _submitting = true);
@@ -737,7 +737,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     const SizedBox(height: 24),
                     RDriveTextField(
                       controller: _passwordController,
-                      hintText: '访问密码（至少 8 个字符）',
+                      hintText: '访问密码（至少 6 个字符）',
                       prefixIcon: PhosphorIconsRegular.lock,
                       obscureText: true,
                       textInputAction: isSetup

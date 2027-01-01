@@ -59,6 +59,6 @@ void main() {
     expect(find.text('解锁私密空间'), findsOneWidget);
     await tester.tap(find.text('解锁'));
     await tester.pump();
-    expect(find.text('私密空间密码至少需要 8 个字符'), findsOneWidget);
+    expect(find.text('私密空间密码至少需要 6 个字符'), findsOneWidget);
   });
 }
