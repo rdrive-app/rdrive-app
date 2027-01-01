@@ -121,7 +121,7 @@ class LocalDatabase {
     final path = p.join(await getDatabasesPath(), databaseName);
     final opened = await openDatabase(
       path,
-      version: 9,
+      version: 11,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE cached_nodes(
@@ -192,6 +192,7 @@ class LocalDatabase {
         await _createBackupJobTable(db);
         await _createSyncStateTables(db);
         await _createChecks(db);
+        await _createDriveIndex(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -244,10 +245,39 @@ class LocalDatabase {
             'ALTER TABLE offline_files ADD COLUMN version_number INTEGER',
           );
         }
+        if (oldVersion < 10) {
+          await _createDriveIndex(db);
+        } else if (oldVersion < 11) {
+          await db.execute(
+            'ALTER TABLE drive_queue ADD COLUMN failure_kind TEXT',
+          );
+          await db.execute(
+            'ALTER TABLE drive_queue ADD COLUMN failure_code TEXT',
+          );
+        }
       },
     );
     _database = opened;
     return opened;
+  }
+
+  Future<void> _createDriveIndex(Database db) async {
+    await db.execute('''CREATE TABLE drive_index(
+      scope TEXT NOT NULL, generation TEXT NOT NULL, kind TEXT NOT NULL,
+      id TEXT NOT NULL, parent TEXT, payload TEXT NOT NULL,
+      PRIMARY KEY(scope,generation,kind,id))''');
+    await db.execute(
+      'CREATE INDEX drive_parent ON drive_index(scope,generation,kind,parent)',
+    );
+    await db.execute(
+      'CREATE TABLE drive_cursor(scope TEXT PRIMARY KEY, generation TEXT NOT NULL, cursor INTEGER NOT NULL)',
+    );
+    await db.execute(
+      '''CREATE TABLE drive_queue(
+      seq INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL,
+      request TEXT NOT NULL, created INTEGER NOT NULL, device TEXT NOT NULL, error TEXT, failure_kind TEXT, failure_code TEXT)''',
+    );
+    await db.execute('CREATE INDEX drive_order ON drive_queue(scope,seq)');
   }
 
   Future<void> _createChecks(Database db) => db.execute('''
@@ -1035,6 +1065,9 @@ class LocalDatabase {
     await db.transaction((txn) async {
       for (final table in const [
         'cached_nodes',
+        'drive_index',
+        'drive_cursor',
+        'drive_queue',
         'offline_files',
         'transfers',
         'photo_backup_state',

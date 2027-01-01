@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,7 @@ import '../data/repositories.dart';
 import '../data/view_preferences.dart';
 import '../l10n/rdrive_strings.dart';
 import '../services/network_router.dart';
+import '../services/drive_sync.dart';
 import '../services/media_cache_service.dart';
 import 'backup_controller.dart';
 import 'transfer_controller.dart';
@@ -69,6 +71,73 @@ class AppController extends ChangeNotifier {
   final LocalDatabase db;
   final bool closeDatabaseOnDispose;
   late final NetworkRouter networkRouter;
+  final drive = ValueNotifier<DriveSync?>(null);
+
+  final cloudMediaRevision = ValueNotifier<int>(0);
+  int _seenRevision = 0;
+
+  void _onDirectoryUpdate() {
+    final sync = drive.value;
+    if (sync == null || sync.mediaRevision == _seenRevision) return;
+    _seenRevision = sync.mediaRevision;
+    cloudMediaRevision.value++;
+  }
+
+  void _detachDrive() {
+    drive.value?.removeListener(_onDirectoryUpdate);
+    _seenRevision = 0;
+    networkRouter.removeListener(_syncDrive);
+    drive.value?.dispose();
+    drive.value = null;
+  }
+
+  void _syncDrive() {
+    if (!networkRouter.switching && !networkRouter.instanceConflict) {
+      unawaited(drive.value?.refresh());
+    }
+  }
+
+  Future<void> attachDrive() async {
+    _detachDrive();
+    final owner = user?.id;
+    final instance = networkRouter.profile?.instanceId ?? '';
+    final session = api.token;
+    if (owner == null || instance.isEmpty || session == null) return;
+    final device = await authStore.deviceId();
+    if (device == null || device.isEmpty) return;
+    final credential = await authStore.deviceToken();
+    if (credential == null || credential.isEmpty || session != api.token) {
+      return;
+    }
+    final sync = DriveSync(
+      db,
+      api,
+      jsonEncode([instance, owner]),
+      device,
+      credential,
+      () =>
+          phase == AppPhase.ready &&
+          api.token == session &&
+          user?.id == owner &&
+          networkRouter.profile?.instanceId == instance &&
+          !networkRouter.instanceConflict,
+    );
+    try {
+      await sync.restore();
+      if (!sync.active) {
+        sync.dispose();
+        return;
+      }
+    } catch (_) {
+      sync.dispose();
+      return;
+    }
+    drive.value = sync;
+    sync.addListener(_onDirectoryUpdate);
+    networkRouter.addListener(_syncDrive);
+    _syncDrive();
+  }
+
   late final MediaCacheService mediaCache = MediaCacheService();
   late final FileRepository files;
   late final MediaRepository media;
@@ -218,6 +287,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    _detachDrive();
     if (api.token != null) {
       try {
         await api.logout().timeout(const Duration(seconds: 4));
@@ -340,6 +410,7 @@ class AppController extends ChangeNotifier {
   }
 
   void handleUnauthorized() {
+    _detachDrive();
     if (phase == AppPhase.loggedOut) return;
     transfers.detach();
     api.setToken(null);
@@ -424,16 +495,21 @@ class AppController extends ChangeNotifier {
       throw const ApiException(0, 'bad_response', '服务器返回了无法识别的设备凭据');
     }
     await authStore.saveDeviceCredential(deviceId: deviceId, token: token);
+    await attachDrive();
   }
 
   Future<bool> hasDeviceCredential() => authStore.hasDeviceCredential();
 
   Future<String?> deviceCredentialId() => authStore.deviceId();
 
-  Future<void> disableDeviceCredential() => authStore.clearDeviceCredential();
+  Future<void> disableDeviceCredential() async {
+    _detachDrive();
+    await authStore.clearDeviceCredential();
+  }
 
   Future<void> _enterReady({bool startAutomation = true}) async {
     phase = AppPhase.ready;
+    if (startAutomation) await attachDrive();
     notifyListeners();
     await transfers.attach(
       allowedOrigins: startAutomation ? null : const {TransferOrigin.backup},
@@ -446,6 +522,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _forceLoggedOut() async {
+    _detachDrive();
     api.setToken(null);
     user = null;
     avatarBytes = null;
@@ -463,6 +540,9 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _detachDrive();
+    drive.dispose();
+    cloudMediaRevision.dispose();
     localMediaRevision.dispose();
     transfers.dispose();
     networkRouter.dispose();

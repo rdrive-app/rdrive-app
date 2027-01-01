@@ -6,6 +6,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:rdrive_app/widgets/rdrive_material.dart';
 
 import '../data/api_client.dart';
+import '../data/repositories.dart';
+import '../services/drive_sync.dart';
+import 'drive_sync_screen.dart';
 import '../data/models.dart';
 import '../data/view_preferences.dart';
 import '../state/app_controller.dart';
@@ -263,6 +266,11 @@ class _FilesScreenState extends State<FilesScreen> {
 
   Future<void> _transferSelection(bool copy) async {
     final session = _controller.api.token;
+    if (!copy && _drive?.writable == true && _sources.length == 1) {
+      await _moveNode(_sources.values.single);
+      if (mounted) setState(_selected.clear);
+      return;
+    }
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => BatchDestinationScreen(
@@ -337,6 +345,8 @@ class _FilesScreenState extends State<FilesScreen> {
     _viewMode = _controller.filesViewMode;
     _seenDataVersion = _controller.transfers.dataVersion;
     _controller.transfers.addListener(_onTransfersChanged);
+    _controller.drive.addListener(_bindDrive);
+    _bindDrive();
     unawaited(_fetchOfflineIds());
     unawaited(_load());
   }
@@ -344,10 +354,58 @@ class _FilesScreenState extends State<FilesScreen> {
   @override
   void dispose() {
     _controller.transfers.removeListener(_onTransfersChanged);
+    _controller.drive.removeListener(_bindDrive);
+    _drive?.removeListener(_driveChanged);
     _debounce?.cancel();
     _searchController.dispose();
     _searchFocus.dispose();
     super.dispose();
+  }
+
+  DriveSync? _drive;
+
+  void _bindDrive() {
+    _drive?.removeListener(_driveChanged);
+    _drive = _controller.drive.value;
+    _drive?.addListener(_driveChanged);
+    if (mounted) {
+      setState(() {});
+      if (_showingIndex) unawaited(_load(silent: true, sync: false));
+    }
+  }
+
+  bool _showingIndex = false;
+
+  void _driveChanged() {
+    if (!mounted) return;
+    if (_drive?.busy == true && _drive?.useLocal != true) {
+      setState(() {});
+      return;
+    }
+    if (_notice != null ||
+        _showingIndex ||
+        _drive?.useLocal == true ||
+        _error != null) {
+      unawaited(_load(silent: true, sync: false));
+    } else {
+      setState(() {});
+    }
+  }
+
+  Future<void> _moveNode(RDriveNode node) async {
+    final drive = _drive;
+    if (drive == null || !drive.writable) return;
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => BatchDestinationScreen(
+          api: _controller.api,
+          nodes: [node],
+          copy: false,
+          localFolders: drive.directory,
+          onMove: (parent) => drive.enqueue('move', node: node, parent: parent),
+        ),
+      ),
+    );
   }
 
   void _onTransfersChanged() {
@@ -394,7 +452,11 @@ class _FilesScreenState extends State<FilesScreen> {
     }
   }
 
-  Future<void> _load({bool silent = false, bool more = false}) async {
+  Future<void> _load({
+    bool silent = false,
+    bool more = false,
+    bool sync = true,
+  }) async {
     if (more && (_cursor == null || _loading || _searching)) return;
     if (!more) _cursor = null;
     if (_searching && _query.trim().isEmpty) return;
@@ -406,14 +468,36 @@ class _FilesScreenState extends State<FilesScreen> {
       });
     }
     try {
-      final filesFuture = _controller.files.listNodes(
-        paged: true,
-        cursor: more ? _cursor : null,
-        previous: more ? _loadedNodes : const [],
-        parentId: _currentFolderId,
-        query: _searching ? _query.trim() : null,
-      );
-      final mediaFuture = more
+      final drive = _drive;
+      if (sync && !more) drive?.refreshIfStale();
+      final local = drive != null && drive.useLocal;
+      final filesFuture = local
+          ? drive
+                .directory(
+                  _currentFolderId,
+                  query: _searching ? _query.trim() : '',
+                )
+                .then(
+                  (nodes) => FileListResult(
+                    nodes: nodes,
+                    fromCache: true,
+                    notice: drive.browsingSnapshot
+                        ? drive.rebuilding
+                              ? '目录重建中，正在显示上次同步的内容'
+                              : '目录更新中断，正在显示上次同步的内容'
+                        : drive.offline
+                        ? '离线浏览'
+                        : null,
+                  ),
+                )
+          : _controller.files.listNodes(
+              paged: true,
+              cursor: more ? _cursor : null,
+              previous: more ? _loadedNodes : const [],
+              parentId: _currentFolderId,
+              query: _searching ? _query.trim() : null,
+            );
+      final mediaFuture = more || local
           ? Future.value(_folderMedia)
           : _controller.media.listMedia().catchError(
               (_) => const <RDriveMediaAsset>[],
@@ -436,7 +520,8 @@ class _FilesScreenState extends State<FilesScreen> {
           ..addAll(grouped);
         _loading = false;
         _error = null;
-        _notice = result.notice;
+        _showingIndex = local;
+        _notice = drive?.needsAttention == true ? '有操作需要处理' : result.notice;
       });
     } on ApiException catch (error) {
       if (!mounted || seq != _requestSeq) return;
@@ -465,6 +550,7 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   Future<void> _refresh() async {
+    unawaited(_drive?.refresh());
     await Future.wait([
       _load(silent: _entries.isNotEmpty),
       _fetchOfflineIds(),
@@ -669,12 +755,23 @@ class _FilesScreenState extends State<FilesScreen> {
     );
     if (name == null || !mounted) return;
     try {
-      await _controller.api.createFolder(
-        parentId: _currentFolderId,
-        name: name,
-      );
+      final drive = _drive;
+      if (drive != null && drive.ready) {
+        await drive.enqueue(
+          'create_folder',
+          parent: _currentFolderId,
+          name: name,
+        );
+      } else {
+        await _controller.api.createFolder(
+          parentId: _currentFolderId,
+          name: name,
+        );
+      }
       await _load(silent: true);
-      if (mounted) showRDriveToast(context, '已创建文件夹');
+      if (mounted) {
+        showRDriveToast(context, drive?.ready == true ? '已加入同步队列' : '已创建文件夹');
+      }
     } on ApiException catch (error) {
       if (!mounted) return;
       if (error.isUnauthorized) {
@@ -695,9 +792,16 @@ class _FilesScreenState extends State<FilesScreen> {
     );
     if (name == null || name == node.name || !mounted) return;
     try {
-      await _controller.api.renameNode(node.id, name);
+      final drive = _drive;
+      if (drive != null && drive.ready) {
+        await drive.enqueue('rename', node: node, name: name);
+      } else {
+        await _controller.api.renameNode(node.id, name);
+      }
       await _load(silent: true);
-      if (mounted) showRDriveToast(context, '已重命名');
+      if (mounted) {
+        showRDriveToast(context, drive?.ready == true ? '已加入同步队列' : '已重命名');
+      }
     } on ApiException catch (error) {
       if (!mounted) return;
       if (error.isUnauthorized) {
@@ -979,6 +1083,15 @@ class _FilesScreenState extends State<FilesScreen> {
                 unawaited(_renameNode(node));
               },
             ),
+            if (_drive?.writable == true)
+              _ActionTile(
+                icon: PhosphorIconsRegular.folderOpen,
+                label: '移动到',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_moveNode(node));
+                },
+              ),
             _ActionTile(
               icon: PhosphorIconsRegular.info,
               label: '详细信息',
@@ -1210,6 +1323,23 @@ class _FilesScreenState extends State<FilesScreen> {
             ),
           ] else
             const Spacer(),
+          if (_drive != null || _crumbs.isEmpty)
+            RDriveIconButton(
+              icon: _drive?.needsAttention == true
+                  ? PhosphorIconsRegular.warningCircle
+                  : _drive?.commands.isNotEmpty == true
+                  ? PhosphorIconsRegular.cloudArrowUp
+                  : PhosphorIconsRegular.arrowClockwise,
+              size: 32,
+              iconSize: 17,
+              tooltip: '目录同步',
+              color: colors.mutedForeground,
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => DriveSyncScreen(controller: _controller),
+                ),
+              ),
+            ),
           RDriveIconButton(
             icon: _viewMode == FilesViewMode.grid
                 ? PhosphorIconsRegular.listBullets

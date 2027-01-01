@@ -236,6 +236,42 @@ class ApiClient {
   Future<Map<String, dynamic>> capabilities() async =>
       _map(await _request('GET', '/api/v1/capabilities'));
 
+  Future<List<String>> deviceCollectionItems(
+    String deviceToken,
+    String id,
+  ) async {
+    final response = _map(
+      await _request(
+        'GET',
+        '/api/v1/collections/${Uri.encodeComponent(id)}/items',
+        headers: {'Authorization': 'Bearer $deviceToken'},
+      ),
+    );
+    return (response['items'] as List).map((item) {
+      final value = _map(item);
+      return (value['asset_id'] ?? value['id']) as String;
+    }).toList();
+  }
+
+  Future<Map<String, dynamic>> deviceSync(
+    String deviceToken,
+    String endpoint, {
+    required Map<String, String> query,
+    Map<String, dynamic>? mutation,
+  }) async => _map(
+    await _request(
+      mutation == null ? 'GET' : 'POST',
+      '/api/v1/devices/sync/$endpoint',
+      headers: {'Authorization': 'Bearer $deviceToken'},
+      query: query,
+      body: mutation == null
+          ? null
+          : {
+              'mutations': [mutation],
+            },
+    ),
+  );
+
   Future<Map<String, dynamic>> login({
     required String username,
     required String password,

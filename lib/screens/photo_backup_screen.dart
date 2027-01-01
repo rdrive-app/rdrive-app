@@ -131,6 +131,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     _backupRevision = _controller.backup.revision;
     _controller.backup.addListener(_onBackupChanged);
     _controller.localMediaRevision.addListener(_onLibraryChanged);
+    _controller.cloudMediaRevision.addListener(_onCloudChanged);
     if (widget.active) {
       _started = true;
       unawaited(_init());
@@ -151,6 +152,9 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
       }
     }
     if (widget.active && !oldWidget.active) {
+      if (!_cloudLoaded && _scope != _GalleryScope.local) {
+        unawaited(_loadCloud());
+      }
       unawaited(_controller.backup.maybeAutoBackup());
     }
   }
@@ -160,8 +164,17 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     _scrollController.removeListener(_onScroll);
     _controller.backup.removeListener(_onBackupChanged);
     _controller.localMediaRevision.removeListener(_onLibraryChanged);
+    _controller.cloudMediaRevision.removeListener(_onCloudChanged);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onCloudChanged() {
+    if (!mounted) return;
+    _cloudLoaded = false;
+    if (widget.active && _scope != _GalleryScope.local) {
+      unawaited(_loadCloud(force: true));
+    }
   }
 
   void _onLibraryChanged() {
