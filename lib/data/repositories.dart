@@ -449,6 +449,7 @@ class PhotoRepository {
       hasAll: true,
       onlyAll: true,
       type: includeVideos ? RequestType.common : RequestType.image,
+      filterOption: FilterOptionGroup(orders: const [OrderOption()]),
     );
     if (paths.isEmpty) return null;
     return paths.first;
@@ -459,6 +460,7 @@ class PhotoRepository {
       hasAll: true,
       onlyAll: false,
       type: includeVideos ? RequestType.common : RequestType.image,
+      filterOption: FilterOptionGroup(orders: const [OrderOption()]),
     );
     final albums = <PhotoAlbum>[];
     for (final path in paths) {
