@@ -52,6 +52,8 @@ jobs:
             tag="v${version}"
           fi
           echo "name=${tag#v}" >> "$GITHUB_OUTPUT"
+          base=$(sed -n 's/^version: .*+\([0-9]*\)$/\1/p' pubspec.yaml)
+          echo "build=$((base + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
           echo "asset=rdrive-${tag}-android-arm64.apk" >> "$GITHUB_OUTPUT"
 
       - name: Configure Android signing
@@ -78,7 +80,7 @@ jobs:
           --split-per-abi
           --target-platform android-arm64
           --build-name "${{ steps.version.outputs.name }}"
-          --build-number "${{ github.run_number }}"
+          --build-number "${{ steps.version.outputs.build }}"
 
       - name: Prepare release asset
         shell: bash

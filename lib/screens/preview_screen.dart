@@ -42,6 +42,7 @@ class PreviewScreen extends StatefulWidget {
     this.directoryPreview = false,
     this.vault = false,
     this.offlineOnly = false,
+    this.readOnly = false,
     this.vaultParentId,
   });
 
@@ -53,6 +54,7 @@ class PreviewScreen extends StatefulWidget {
   final bool directoryPreview;
   final bool vault;
   final bool offlineOnly;
+  final bool readOnly;
   final String? vaultParentId;
 
   @override
@@ -81,7 +83,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
     super.initState();
     _localPath = widget.localPath;
     _controller.transfers.addListener(_onTransfersChanged);
-    if (!widget.vault) {
+    if (!widget.vault && !widget.readOnly) {
       unawaited(_resolveOffline());
     } else {
       _checkingOffline = false;
@@ -95,7 +97,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
   }
 
   void _onTransfersChanged() {
-    if (widget.vault || _localPath != null || !mounted) return;
+    if (widget.vault || widget.readOnly || _localPath != null || !mounted) {
+      return;
+    }
     final task = _controller.transfers.taskForNode(
       _node.id,
       TransferKind.download,
@@ -456,7 +460,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
     if (localPath != null && category == RDriveFileCategory.image) {
       return FileImage(File(localPath));
     }
-    if (widget.vault) return null;
+    if (widget.vault || widget.readOnly) return null;
     return NetworkImage(
       _controller.api.derivativeUri(_node.id, 'thumb_md').toString(),
       headers: _controller.api.authHeaders,
@@ -525,14 +529,15 @@ class _PreviewScreenState extends State<PreviewScreen> {
                         onPressed: _showDetails,
                       ),
                     if (!widget.vault) const SizedBox(width: 2),
-                    if (!widget.vault) _buildOfflineAction(colors),
+                    if (!widget.vault && !widget.readOnly)
+                      _buildOfflineAction(colors),
                   ],
                 ),
               ),
               Expanded(
                 child: Column(
                   children: [
-                    _buildDownloadProgress(colors),
+                    if (!widget.readOnly) _buildDownloadProgress(colors),
                     Expanded(
                       child: GestureDetector(
                         behavior: HitTestBehavior.translucent,
@@ -551,7 +556,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                   ],
                 ),
               ),
-              _buildResourceActions(),
+              if (!widget.readOnly) _buildResourceActions(),
             ],
           ),
         ),
@@ -744,9 +749,12 @@ class _PreviewScreenState extends State<PreviewScreen> {
     if (_checkingOffline && _localPath == null) {
       return const Center(child: RDriveSpinner(size: 24));
     }
+    if (widget.readOnly && _localPath == null) {
+      return const Center(child: Text('此文件未缓存，连接服务器后可预览'));
+    }
     if (category == RDriveFileCategory.image) {
       final liveMedia = widget.liveMedia;
-      if (liveMedia?.isLivePhoto == true) {
+      if (!widget.readOnly && liveMedia?.isLivePhoto == true) {
         return _LivePhotoPreview(
           api: _controller.api,
           node: _node,
@@ -814,7 +822,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
     return _UnsupportedPreview(
       node: _node,
       offline: _offline != null,
-      onSaveOffline: _offline != null ? null : _saveOffline,
+      onSaveOffline: _offline != null || widget.readOnly ? null : _saveOffline,
     );
   }
 }

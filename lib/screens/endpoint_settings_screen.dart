@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:rdrive_app/widgets/rdrive_material.dart';
 
+import '../app_version.dart';
 import '../data/endpoint_profile.dart';
 import '../services/network_router.dart';
 import '../state/app_controller.dart';
@@ -67,7 +68,7 @@ class _EndpointSettingsScreenState extends State<EndpointSettingsScreen> {
       await _controller.enableDeviceCredential(
         name: _controller.backup.preferences.deviceFolderName,
         platform: Platform.operatingSystem,
-        appVersion: '0.2.0',
+        appVersion: appVersion,
       );
       await _loadDeviceCredential();
       if (mounted) showRDriveToast(context, '凭据已创建');

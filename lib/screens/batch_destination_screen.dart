@@ -10,14 +10,10 @@ class BatchDestinationScreen extends StatefulWidget {
     required this.api,
     required this.nodes,
     required this.copy,
-    this.localFolders,
-    this.onMove,
   });
   final ApiClient api;
   final List<RDriveNode> nodes;
   final bool copy;
-  final Future<List<RDriveNode>> Function(String?)? localFolders;
-  final Future<void> Function(String?)? onMove;
   @override
   State<BatchDestinationScreen> createState() => _BatchDestinationScreenState();
 }
@@ -52,16 +48,10 @@ class _BatchDestinationScreenState extends State<BatchDestinationScreen> {
       }
     });
     try {
-      final directory = widget.localFolders;
-      final page = directory != null
-          ? (
-              nodes: await directory(path.lastOrNull?.id),
-              cursor: null as String?,
-            )
-          : await widget.api.nodePage(
-              parentId: path.lastOrNull?.id,
-              cursor: cursor,
-            );
+      final page = await widget.api.nodePage(
+        parentId: path.lastOrNull?.id,
+        cursor: cursor,
+      );
       if (!active) return;
       for (final node in page.nodes) {
         if (node.isFolder) folders[node.id] = node;
@@ -84,11 +74,6 @@ class _BatchDestinationScreenState extends State<BatchDestinationScreen> {
     if (!active || sending || loading || failed || results != null) return;
     setState(() => sending = true);
     try {
-      if (widget.onMove != null) {
-        await widget.onMove!(path.lastOrNull?.id);
-        if (mounted && active) Navigator.pop(context, true);
-        return;
-      }
       final response = await widget.api.transferNodes(
         ids: widget.nodes.map((node) => node.id).toList(),
         parentId: path.lastOrNull?.id,

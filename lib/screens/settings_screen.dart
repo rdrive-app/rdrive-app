@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:rdrive_app/widgets/rdrive_material.dart';
 
+import '../app_version.dart';
 import '../data/backup_preferences.dart';
 import '../data/repositories.dart';
 import '../l10n/rdrive_strings.dart';
@@ -855,7 +856,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                             child: Column(
                               children: [
-                                const _InfoRow(label: '版本', value: '0.2.0'),
+                                const _InfoRow(label: '版本', value: appVersion),
                               ],
                             ),
                           ),

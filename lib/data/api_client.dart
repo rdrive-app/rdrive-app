@@ -20,6 +20,7 @@ class ApiException implements Exception {
   bool get isGone => statusCode == 410;
   bool get isConflict => statusCode == 409;
   bool get isNetwork => statusCode == 0;
+  bool get isUnavailable => isNetwork || statusCode == 408 || statusCode >= 500;
 
   @override
   String toString() => message;
@@ -233,6 +234,17 @@ class ApiClient {
   Future<Map<String, dynamic>> health() async =>
       _map(await _request('GET', '/api/v1/health'));
 
+  Future<bool> canReachServer() async {
+    try {
+      await health().timeout(const Duration(seconds: 5));
+      return true;
+    } on ApiException {
+      return false;
+    } on TimeoutException {
+      return false;
+    }
+  }
+
   Future<Map<String, dynamic>> capabilities() async =>
       _map(await _request('GET', '/api/v1/capabilities'));
 
@@ -257,18 +269,12 @@ class ApiClient {
     String deviceToken,
     String endpoint, {
     required Map<String, String> query,
-    Map<String, dynamic>? mutation,
   }) async => _map(
     await _request(
-      mutation == null ? 'GET' : 'POST',
+      'GET',
       '/api/v1/devices/sync/$endpoint',
       headers: {'Authorization': 'Bearer $deviceToken'},
       query: query,
-      body: mutation == null
-          ? null
-          : {
-              'mutations': [mutation],
-            },
     ),
   );
 

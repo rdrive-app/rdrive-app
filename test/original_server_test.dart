@@ -186,6 +186,71 @@ void main() {
         },
       );
       expect(await checkPair(clipDigest), 'uploaded');
+
+      final source = await api.createFolder(name: 'source');
+      final target = await api.createFolder(name: 'target');
+      await api.setFavorite(source.id, true);
+      final transport = http.Client();
+      addTearDown(transport.close);
+      var disconnected = false;
+      var loseResponse = false;
+      final writes = <String>[];
+      final mobile = ApiClient(
+        client: MockClient((request) async {
+          if (request.method != 'GET') writes.add(request.method);
+          if (disconnected) throw const SocketException('offline');
+          final response = await http.Response.fromStream(
+            await transport.send(
+              http.Request(request.method, request.url)
+                ..headers.addAll(request.headers)
+                ..bodyBytes = request.bodyBytes,
+            ),
+          );
+          if (loseResponse) throw const SocketException('response lost');
+          return response;
+        }),
+      )..configure(baseUrl: base, token: api.token);
+      addTearDown(mobile.dispose);
+      Future<void> move() async {
+        await mobile.transferNodes(
+          ids: [source.id],
+          parentId: target.id,
+          copy: false,
+        );
+      }
+
+      final favorites = await mobile.nodePage(favorites: true);
+      expect(favorites.nodes.single.id, source.id);
+      disconnected = true;
+      expect(await mobile.canReachServer(), isFalse);
+      await expectLater(
+        mobile.setFavorite(source.id, false),
+        throwsA(isA<ApiException>()),
+      );
+      await expectLater(move(), throwsA(isA<ApiException>()));
+      disconnected = false;
+      expect(await mobile.canReachServer(), isTrue);
+      expect(
+        (await mobile.nodePage(favorites: true)).nodes.single.id,
+        source.id,
+      );
+      expect((await mobile.fetchNode(source.id)).parentId, isNull);
+      loseResponse = true;
+      await expectLater(move(), throwsA(isA<ApiException>()));
+      loseResponse = false;
+      expect((await mobile.fetchNode(source.id)).parentId, target.id);
+      expect(writes, ['DELETE', 'POST', 'POST']);
+      mobile.setToken('expired');
+      await expectLater(
+        mobile.nodePage(favorites: true),
+        throwsA(
+          isA<ApiException>().having(
+            (error) => error.statusCode,
+            'status',
+            401,
+          ),
+        ),
+      );
     },
     skip: binary == null,
     timeout: const Timeout(Duration(minutes: 2)),

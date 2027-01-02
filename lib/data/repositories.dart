@@ -70,14 +70,13 @@ class FileRepository {
       return FileListResult(nodes: nodes);
     } on ApiException catch (error) {
       if (api.token != token || api.baseUrl != baseUrl) rethrow;
-      if (cacheable && cursor == null && !error.isUnauthorized) {
-        final cached = await db.cachedNodes(key);
+      if (cursor == null && error.isUnavailable) {
+        final cached = cacheable
+            ? await db.cachedNodes(key)
+            : await db.searchCachedNodes(trimmed);
+        if (api.token != token || api.baseUrl != baseUrl) rethrow;
         if (cached.isNotEmpty) {
-          return FileListResult(
-            nodes: cached,
-            fromCache: true,
-            notice: '当前离线，显示已缓存的目录内容',
-          );
+          return FileListResult(nodes: cached, fromCache: true);
         }
       }
       rethrow;

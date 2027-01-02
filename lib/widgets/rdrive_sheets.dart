@@ -1,5 +1,6 @@
 import 'package:rdrive_app/widgets/rdrive_material.dart';
 
+import '../app_version.dart';
 import '../data/models.dart';
 import '../state/app_controller.dart';
 import '../theme/rdrive_colors.dart';
@@ -155,7 +156,7 @@ Future<void> showSettingsSheet(BuildContext context, AppController controller) {
                   vertical: 4,
                 ),
                 child: Column(
-                  children: [_InfoRow(label: '版本', value: '0.2.0')],
+                  children: [_InfoRow(label: '版本', value: appVersion)],
                 ),
               ),
               const SizedBox(height: 22),

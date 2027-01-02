@@ -3,12 +3,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+
 import 'package:rdrive_app/widgets/rdrive_material.dart';
 
 import '../data/api_client.dart';
 import '../data/repositories.dart';
 import '../services/drive_sync.dart';
-import 'drive_sync_screen.dart';
 import '../data/models.dart';
 import '../data/view_preferences.dart';
 import '../state/app_controller.dart';
@@ -253,6 +253,7 @@ class _FilesScreenState extends State<FilesScreen> {
   };
 
   void _toggleEntry(RDriveDisplayNode entry) {
+    if (!_requireOnline()) return;
     final id = entry.node.id;
     final ids = {..._sources.keys, id, ?entry.motionNode?.id};
     if (!_selected.containsKey(id) && ids.length > 200) {
@@ -265,12 +266,8 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   Future<void> _transferSelection(bool copy) async {
+    if (!_requireOnline()) return;
     final session = _controller.api.token;
-    if (!copy && _drive?.writable == true && _sources.length == 1) {
-      await _moveNode(_sources.values.single);
-      if (mounted) setState(_selected.clear);
-      return;
-    }
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => BatchDestinationScreen(
@@ -327,6 +324,7 @@ class _FilesScreenState extends State<FilesScreen> {
   String? _currentFolderId;
   Set<String> _offlineIds = {};
   Timer? _debounce;
+  Timer? _retryDirectory;
   bool _loading = true;
   bool _searching = false;
   bool _uploading = false;
@@ -357,6 +355,7 @@ class _FilesScreenState extends State<FilesScreen> {
     _controller.drive.removeListener(_bindDrive);
     _drive?.removeListener(_driveChanged);
     _debounce?.cancel();
+    _retryDirectory?.cancel();
     _searchController.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -378,11 +377,13 @@ class _FilesScreenState extends State<FilesScreen> {
 
   void _driveChanged() {
     if (!mounted) return;
+    if (_readOnly && _selected.isNotEmpty) setState(_selected.clear);
     if (_drive?.busy == true && _drive?.useLocal != true) {
       setState(() {});
       return;
     }
-    if (_notice != null ||
+    if (_cached ||
+        _notice != null ||
         _showingIndex ||
         _drive?.useLocal == true ||
         _error != null) {
@@ -392,20 +393,39 @@ class _FilesScreenState extends State<FilesScreen> {
     }
   }
 
+  void _updateReadOnly(bool cached) {
+    _cached = cached;
+    _retryDirectory?.cancel();
+    if (_readOnly) _selected.clear();
+    if (cached && _drive?.offline != true) {
+      _retryDirectory = Timer(const Duration(seconds: 30), () {
+        if (mounted && widget.active) unawaited(_load(silent: true));
+      });
+    }
+  }
+
+  bool _cached = false;
+  bool get _readOnly =>
+      _cached || _drive?.useLocal == true || _drive?.offline == true;
+
+  bool _requireOnline() {
+    if (!_readOnly) return true;
+    showRDriveToast(context, '离线只读，连接服务器后可操作');
+    return false;
+  }
+
   Future<void> _moveNode(RDriveNode node) async {
-    final drive = _drive;
-    if (drive == null || !drive.writable) return;
-    await Navigator.of(context).push<bool>(
+    if (!_requireOnline()) return;
+    final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => BatchDestinationScreen(
           api: _controller.api,
           nodes: [node],
           copy: false,
-          localFolders: drive.directory,
-          onMove: (parent) => drive.enqueue('move', node: node, parent: parent),
         ),
       ),
     );
+    if (mounted && changed == true) await _refresh();
   }
 
   void _onTransfersChanged() {
@@ -477,19 +497,7 @@ class _FilesScreenState extends State<FilesScreen> {
                   _currentFolderId,
                   query: _searching ? _query.trim() : '',
                 )
-                .then(
-                  (nodes) => FileListResult(
-                    nodes: nodes,
-                    fromCache: true,
-                    notice: drive.browsingSnapshot
-                        ? drive.rebuilding
-                              ? '目录重建中，正在显示上次同步的内容'
-                              : '目录更新中断，正在显示上次同步的内容'
-                        : drive.offline
-                        ? '离线浏览'
-                        : null,
-                  ),
-                )
+                .then((nodes) => FileListResult(nodes: nodes, fromCache: true))
           : _controller.files.listNodes(
               paged: true,
               cursor: more ? _cursor : null,
@@ -503,7 +511,7 @@ class _FilesScreenState extends State<FilesScreen> {
               (_) => const <RDriveMediaAsset>[],
             );
       final result = await filesFuture;
-      final mediaAssets = await mediaFuture;
+      final mediaAssets = result.fromCache ? _folderMedia : await mediaFuture;
       if (!mounted || seq != _requestSeq) return;
       final sorted = List<RDriveNode>.of(result.nodes)
         ..sort((a, b) {
@@ -521,7 +529,8 @@ class _FilesScreenState extends State<FilesScreen> {
         _loading = false;
         _error = null;
         _showingIndex = local;
-        _notice = drive?.needsAttention == true ? '有操作需要处理' : result.notice;
+        _updateReadOnly(result.fromCache);
+        _notice = _readOnly ? '离线只读，连接服务器后可操作' : result.notice;
       });
     } on ApiException catch (error) {
       if (!mounted || seq != _requestSeq) return;
@@ -532,11 +541,15 @@ class _FilesScreenState extends State<FilesScreen> {
       if (silent && _entries.isNotEmpty) {
         setState(() {
           _loading = false;
-          _notice = error.message;
+          if (error.isUnavailable) {
+            _updateReadOnly(true);
+          }
+          _notice = _readOnly ? '离线只读，连接服务器后可操作' : error.message;
         });
       } else {
         setState(() {
           _loading = false;
+          _updateReadOnly(true);
           _error = error.message;
         });
       }
@@ -544,6 +557,7 @@ class _FilesScreenState extends State<FilesScreen> {
       if (!mounted || seq != _requestSeq) return;
       setState(() {
         _loading = false;
+        _updateReadOnly(true);
         _error = '加载失败：$error';
       });
     }
@@ -559,6 +573,7 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   Future<void> _favorite(RDriveNode node) async {
+    if (!_requireOnline()) return;
     final session = _controller.api.token;
     try {
       await _controller.api.setFavorite(node.id, true);
@@ -713,12 +728,30 @@ class _FilesScreenState extends State<FilesScreen> {
     });
   }
 
+  Future<bool> _checkConnection() async {
+    if (!_requireOnline()) return false;
+    if (await _controller.api.canReachServer()) {
+      return mounted && _requireOnline();
+    }
+    if (mounted) {
+      setState(() {
+        _updateReadOnly(true);
+        _notice = '离线只读，连接服务器后可操作';
+      });
+      unawaited(_drive?.refresh());
+      _requireOnline();
+    }
+    return false;
+  }
+
   Future<void> _pickAndUpload() async {
-    if (_uploading) return;
+    if (_uploading || !_requireOnline()) return;
     setState(() => _uploading = true);
     try {
       final pickedFiles = await FilePicker.pickFiles();
-      if (pickedFiles.isEmpty) return;
+      if (!mounted || pickedFiles.isEmpty || !await _checkConnection()) {
+        return;
+      }
       var queued = 0;
       for (final picked in pickedFiles) {
         final path = picked.path;
@@ -727,6 +760,7 @@ class _FilesScreenState extends State<FilesScreen> {
         if (!await file.exists()) continue;
         final size =
             picked.lengthSync() ?? await picked.length() ?? await file.length();
+        if (!mounted || !_requireOnline()) break;
         await _controller.transfers.enqueueUpload(
           file: file,
           name: picked.name,
@@ -755,23 +789,14 @@ class _FilesScreenState extends State<FilesScreen> {
     );
     if (name == null || !mounted) return;
     try {
-      final drive = _drive;
-      if (drive != null && drive.ready) {
-        await drive.enqueue(
-          'create_folder',
-          parent: _currentFolderId,
-          name: name,
-        );
-      } else {
-        await _controller.api.createFolder(
-          parentId: _currentFolderId,
-          name: name,
-        );
-      }
+      if (!_requireOnline()) return;
+      await _controller.api.createFolder(
+        parentId: _currentFolderId,
+        name: name,
+      );
+      unawaited(_drive?.refresh());
       await _load(silent: true);
-      if (mounted) {
-        showRDriveToast(context, drive?.ready == true ? '已加入同步队列' : '已创建文件夹');
-      }
+      if (mounted) showRDriveToast(context, '已创建文件夹');
     } on ApiException catch (error) {
       if (!mounted) return;
       if (error.isUnauthorized) {
@@ -792,16 +817,11 @@ class _FilesScreenState extends State<FilesScreen> {
     );
     if (name == null || name == node.name || !mounted) return;
     try {
-      final drive = _drive;
-      if (drive != null && drive.ready) {
-        await drive.enqueue('rename', node: node, name: name);
-      } else {
-        await _controller.api.renameNode(node.id, name);
-      }
+      if (!_requireOnline()) return;
+      await _controller.api.renameNode(node.id, name);
+      unawaited(_drive?.refresh());
       await _load(silent: true);
-      if (mounted) {
-        showRDriveToast(context, drive?.ready == true ? '已加入同步队列' : '已重命名');
-      }
+      if (mounted) showRDriveToast(context, '已重命名');
     } on ApiException catch (error) {
       if (!mounted) return;
       if (error.isUnauthorized) {
@@ -815,6 +835,7 @@ class _FilesScreenState extends State<FilesScreen> {
   Future<void> _deleteEntry(RDriveDisplayNode entry) async {
     final node = entry.node;
     final media = entry.media;
+    if (!_requireOnline()) return;
     if (media != null) {
       final refresh = await reviewCloudTrash(
         context,
@@ -834,7 +855,9 @@ class _FilesScreenState extends State<FilesScreen> {
     );
     if (confirmed != true || !mounted) return;
     try {
+      if (!await _checkConnection()) return;
       await _controller.api.trashNode(node.id);
+      unawaited(_drive?.refresh());
       if (node.id == _currentFolderId) {
         _goBack();
       } else if (_searching) {
@@ -857,9 +880,23 @@ class _FilesScreenState extends State<FilesScreen> {
     RDriveNode node, {
     RDriveMediaAsset? liveMedia,
   }) async {
+    final readOnly = _readOnly || !await _checkConnection();
+    final cached = readOnly
+        ? await _controller.offline.offlineForNode(node.id)
+        : null;
+    if (!mounted) return;
+    if (readOnly &&
+        (cached == null || !await File(cached.localPath).exists())) {
+      if (!mounted) return;
+      showRDriveToast(context, '此文件未缓存，连接服务器后可预览');
+      return;
+    }
+    if (!mounted) return;
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
         builder: (_) => PreviewScreen(
+          readOnly: readOnly,
+          localPath: cached?.localPath,
           controller: _controller,
           node: node,
           liveMedia: liveMedia,
@@ -876,6 +913,7 @@ class _FilesScreenState extends State<FilesScreen> {
 
   Future<void> _saveOffline(RDriveNode node) async {
     try {
+      if (!await _checkConnection()) return;
       final task = await _controller.transfers.enqueueDownload(node);
       if (!mounted) return;
       if (task == null) {
@@ -896,6 +934,7 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   Future<void> _removeOffline(RDriveNode node) async {
+    if (!_requireOnline()) return;
     try {
       await _controller.offline.removeOffline(node.id);
       await _fetchOfflineIds();
@@ -906,6 +945,7 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   Future<void> _showVersions(RDriveNode node) async {
+    if (!_requireOnline()) return;
     final session = _controller.api.token;
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -999,91 +1039,93 @@ class _FilesScreenState extends State<FilesScreen> {
                 }
               },
             ),
-            _ActionTile(
-              icon: PhosphorIconsRegular.checkCircle,
-              label: '多选',
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _toggleEntry(entry);
-              },
-            ),
-            _ActionTile(
-              icon: Icons.star_border_rounded,
-              label: '添加收藏',
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _favorite(node);
-              },
-            ),
-            if (node.isFolder)
+            if (!_readOnly) ...[
               _ActionTile(
-                icon: PhosphorIconsRegular.uploadSimple,
-                label: '收集链接',
+                icon: PhosphorIconsRegular.checkCircle,
+                label: '多选',
                 onTap: () {
                   Navigator.of(sheetContext).pop();
-                  showCloudShareSheet(
-                    context,
-                    controller: _controller,
-                    node: node,
-                    uploadOnly: true,
-                  );
+                  _toggleEntry(entry);
                 },
               ),
-            if (node.isFolder)
               _ActionTile(
-                icon: PhosphorIconsRegular.link,
-                label: '分享文件夹',
+                icon: Icons.star_border_rounded,
+                label: '添加收藏',
                 onTap: () {
                   Navigator.of(sheetContext).pop();
-                  showCloudShareSheet(
-                    context,
-                    controller: _controller,
-                    node: node,
-                  );
+                  _favorite(node);
                 },
               ),
-            if (!node.isFolder)
+              if (node.isFolder)
+                _ActionTile(
+                  icon: PhosphorIconsRegular.uploadSimple,
+                  label: '收集链接',
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    if (!_requireOnline()) return;
+                    showCloudShareSheet(
+                      context,
+                      controller: _controller,
+                      node: node,
+                      uploadOnly: true,
+                    );
+                  },
+                ),
+              if (node.isFolder)
+                _ActionTile(
+                  icon: PhosphorIconsRegular.link,
+                  label: '分享文件夹',
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    if (!_requireOnline()) return;
+                    showCloudShareSheet(
+                      context,
+                      controller: _controller,
+                      node: node,
+                    );
+                  },
+                ),
+              if (!node.isFolder)
+                _ActionTile(
+                  icon: offline
+                      ? PhosphorIconsRegular.cloudCheck
+                      : PhosphorIconsRegular.downloadSimple,
+                  label: offline ? '查看离线文件' : '离线保存',
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    if (offline) {
+                      unawaited(_openPreview(node, liveMedia: entry.media));
+                    } else {
+                      unawaited(_saveOffline(node));
+                    }
+                  },
+                ),
+              if (!node.isFolder)
+                _ActionTile(
+                  icon: PhosphorIconsRegular.clock,
+                  label: '历史版本',
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_showVersions(node));
+                  },
+                ),
+              if (!node.isFolder && offline)
+                _ActionTile(
+                  icon: PhosphorIconsRegular.cloudSlash,
+                  label: '移除离线缓存',
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_removeOffline(node));
+                  },
+                ),
               _ActionTile(
-                icon: offline
-                    ? PhosphorIconsRegular.cloudCheck
-                    : PhosphorIconsRegular.downloadSimple,
-                label: offline ? '查看离线文件' : '离线保存',
+                icon: PhosphorIconsRegular.pencilSimple,
+                label: '重命名',
                 onTap: () {
                   Navigator.of(sheetContext).pop();
-                  if (offline) {
-                    unawaited(_openPreview(node, liveMedia: entry.media));
-                  } else {
-                    unawaited(_saveOffline(node));
-                  }
+                  unawaited(_renameNode(node));
                 },
               ),
-            if (!node.isFolder)
-              _ActionTile(
-                icon: PhosphorIconsRegular.clock,
-                label: '历史版本',
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  unawaited(_showVersions(node));
-                },
-              ),
-            if (!node.isFolder && offline)
-              _ActionTile(
-                icon: PhosphorIconsRegular.cloudSlash,
-                label: '移除离线缓存',
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  unawaited(_removeOffline(node));
-                },
-              ),
-            _ActionTile(
-              icon: PhosphorIconsRegular.pencilSimple,
-              label: '重命名',
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                unawaited(_renameNode(node));
-              },
-            ),
-            if (_drive?.writable == true)
               _ActionTile(
                 icon: PhosphorIconsRegular.folderOpen,
                 label: '移动到',
@@ -1092,6 +1134,7 @@ class _FilesScreenState extends State<FilesScreen> {
                   unawaited(_moveNode(node));
                 },
               ),
+            ],
             _ActionTile(
               icon: PhosphorIconsRegular.info,
               label: '详细信息',
@@ -1111,15 +1154,16 @@ class _FilesScreenState extends State<FilesScreen> {
                 );
               },
             ),
-            _ActionTile(
-              icon: PhosphorIconsRegular.trash,
-              label: '移入回收站',
-              danger: true,
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                unawaited(_deleteEntry(entry));
-              },
-            ),
+            if (!_readOnly)
+              _ActionTile(
+                icon: PhosphorIconsRegular.trash,
+                label: '移入回收站',
+                danger: true,
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_deleteEntry(entry));
+                },
+              ),
           ],
         ),
       );
@@ -1145,7 +1189,7 @@ class _FilesScreenState extends State<FilesScreen> {
       },
       child: Column(
         children: [
-          if (_selected.isNotEmpty)
+          if (!_readOnly && _selected.isNotEmpty)
             RDriveTopBar(
               title: '${_selected.length}',
               leading: RDriveIconButton(
@@ -1186,19 +1230,21 @@ class _FilesScreenState extends State<FilesScreen> {
           tooltip: '搜索',
           onPressed: _enterSearch,
         ),
-        RDriveIconButton(
-          icon: PhosphorIconsRegular.uploadSimple,
-          tooltip: '上传文件',
-          color: colors.primary,
-          background: colors.accent,
-          onPressed: _uploading ? null : _pickAndUpload,
-        ),
-        RDriveIconButton(
-          icon: PhosphorIconsRegular.lock,
-          tooltip: '私密空间',
-          color: colors.mutedForeground,
-          onPressed: _openVault,
-        ),
+        if (!_readOnly)
+          RDriveIconButton(
+            icon: PhosphorIconsRegular.uploadSimple,
+            tooltip: '上传文件',
+            color: colors.primary,
+            background: colors.accent,
+            onPressed: _uploading ? null : _pickAndUpload,
+          ),
+        if (!_readOnly)
+          RDriveIconButton(
+            icon: PhosphorIconsRegular.lock,
+            tooltip: '私密空间',
+            color: colors.mutedForeground,
+            onPressed: _openVault,
+          ),
         RDriveIconButton(
           icon: PhosphorIconsRegular.gearSix,
           tooltip: '设置',
@@ -1323,23 +1369,14 @@ class _FilesScreenState extends State<FilesScreen> {
             ),
           ] else
             const Spacer(),
-          if (_drive != null || _crumbs.isEmpty)
-            RDriveIconButton(
-              icon: _drive?.needsAttention == true
-                  ? PhosphorIconsRegular.warningCircle
-                  : _drive?.commands.isNotEmpty == true
-                  ? PhosphorIconsRegular.cloudArrowUp
-                  : PhosphorIconsRegular.arrowClockwise,
-              size: 32,
-              iconSize: 17,
-              tooltip: '目录同步',
-              color: colors.mutedForeground,
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => DriveSyncScreen(controller: _controller),
-                ),
-              ),
-            ),
+          RDriveIconButton(
+            icon: PhosphorIconsRegular.arrowClockwise,
+            size: 32,
+            iconSize: 17,
+            tooltip: '刷新',
+            color: colors.mutedForeground,
+            onPressed: _refresh,
+          ),
           RDriveIconButton(
             icon: _viewMode == FilesViewMode.grid
                 ? PhosphorIconsRegular.listBullets
@@ -1350,14 +1387,15 @@ class _FilesScreenState extends State<FilesScreen> {
             color: colors.mutedForeground,
             onPressed: _toggleViewMode,
           ),
-          RDriveIconButton(
-            icon: PhosphorIconsRegular.folderPlus,
-            size: 32,
-            iconSize: 17,
-            tooltip: '新建文件夹',
-            color: colors.mutedForeground,
-            onPressed: _createFolder,
-          ),
+          if (!_readOnly)
+            RDriveIconButton(
+              icon: PhosphorIconsRegular.folderPlus,
+              size: 32,
+              iconSize: 17,
+              tooltip: '新建文件夹',
+              color: colors.mutedForeground,
+              onPressed: _createFolder,
+            ),
         ],
       ),
     );
@@ -1388,7 +1426,7 @@ class _FilesScreenState extends State<FilesScreen> {
     }
 
     final headers = <Widget>[];
-    if (!_searching && _currentFolderId == null) {
+    if (!_readOnly && !_searching && _currentFolderId == null) {
       headers.add(
         RDriveQuickAccessGrid(
           actions: [

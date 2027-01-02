@@ -7,8 +7,7 @@ import 'package:flutter/services.dart';
 class AlbumTrash {
   static const channel = MethodChannel('cn.rdrive.app/album_trash');
   static const limit = 20;
-  static const enabled =
-      !kReleaseMode || bool.fromEnvironment('RDRIVE_ENABLE_ALBUM_TRASH');
+  static const enabled = kDebugMode;
   static Future<bool> supported() async =>
       Platform.isAndroid &&
       await channel.invokeMethod<bool>('supported') == true;

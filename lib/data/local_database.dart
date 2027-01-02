@@ -121,7 +121,7 @@ class LocalDatabase {
     final path = p.join(await getDatabasesPath(), databaseName);
     final opened = await openDatabase(
       path,
-      version: 11,
+      version: 12,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE cached_nodes(
@@ -247,13 +247,8 @@ class LocalDatabase {
         }
         if (oldVersion < 10) {
           await _createDriveIndex(db);
-        } else if (oldVersion < 11) {
-          await db.execute(
-            'ALTER TABLE drive_queue ADD COLUMN failure_kind TEXT',
-          );
-          await db.execute(
-            'ALTER TABLE drive_queue ADD COLUMN failure_code TEXT',
-          );
+        } else if (oldVersion < 12) {
+          await db.execute('DROP TABLE IF EXISTS drive_queue');
         }
       },
     );
@@ -272,12 +267,6 @@ class LocalDatabase {
     await db.execute(
       'CREATE TABLE drive_cursor(scope TEXT PRIMARY KEY, generation TEXT NOT NULL, cursor INTEGER NOT NULL)',
     );
-    await db.execute(
-      '''CREATE TABLE drive_queue(
-      seq INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL,
-      request TEXT NOT NULL, created INTEGER NOT NULL, device TEXT NOT NULL, error TEXT, failure_kind TEXT, failure_code TEXT)''',
-    );
-    await db.execute('CREATE INDEX drive_order ON drive_queue(scope,seq)');
   }
 
   Future<void> _createChecks(Database db) => db.execute('''
@@ -387,6 +376,15 @@ class LocalDatabase {
     });
   }
 
+  Future<List<RDriveNode>> searchCachedNodes(String query) async {
+    final db = await database;
+    final rows = await db.query('cached_nodes', columns: ['payload']);
+    final keyword = query.trim().toLowerCase();
+    return _decodeNodes(rows)
+        .where((node) => node.name.toLowerCase().contains(keyword))
+        .toList();
+  }
+
   Future<List<RDriveNode>> cachedNodes(String parentKey) async {
     final db = await database;
     final rows = await db.query(
@@ -395,6 +393,10 @@ class LocalDatabase {
       whereArgs: [parentKey],
       orderBy: 'updated_at DESC',
     );
+    return _decodeNodes(rows);
+  }
+
+  List<RDriveNode> _decodeNodes(List<Map<String, Object?>> rows) {
     final result = <RDriveNode>[];
     for (final row in rows) {
       try {
@@ -1067,7 +1069,6 @@ class LocalDatabase {
         'cached_nodes',
         'drive_index',
         'drive_cursor',
-        'drive_queue',
         'offline_files',
         'transfers',
         'photo_backup_state',

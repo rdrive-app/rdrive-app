@@ -163,12 +163,17 @@ class _OfflineScreenState extends State<OfflineScreen> {
   }
 
   Future<void> _open(OfflineFile file) async {
+    final readOnly =
+        _controller.drive.value?.offline == true ||
+        !await _controller.api.canReachServer();
+    if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<bool>(
         builder: (_) => PreviewScreen(
           controller: _controller,
           localPath: file.localPath,
           offlineOnly: true,
+          readOnly: readOnly,
           node: RDriveNode(
             id: file.nodeId,
             parentId: null,
