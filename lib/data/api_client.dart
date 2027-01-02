@@ -412,8 +412,12 @@ class ApiClient {
     String? cursor,
     bool recent = false,
     bool favorites = false,
+    String? query,
   }) async {
-    final path = recent
+    final keyword = query?.trim() ?? '';
+    final path = keyword.isNotEmpty
+        ? '/search'
+        : recent
         ? '/recent'
         : favorites
         ? '/favorites'
@@ -422,7 +426,11 @@ class ApiClient {
       await _request(
         'GET',
         '/api/v1/nodes$path',
-        query: {'limit': '100', 'cursor': ?cursor, 'parent_id': ?parentId},
+        query: {
+          'limit': '100',
+          'cursor': ?cursor,
+          if (keyword.isNotEmpty) 'q': keyword else 'parent_id': ?parentId,
+        },
       ),
     );
     final nodes = (data['items'] as List)
@@ -441,7 +449,14 @@ class ApiClient {
   Future<List<RDriveNode>> listNodes({String? parentId, String? query}) async {
     final params = <String, String>{};
     if (query != null && query.trim().isNotEmpty) {
-      params['q'] = query.trim();
+      final matches = <RDriveNode>[];
+      String? cursor;
+      do {
+        final page = await nodePage(query: query, cursor: cursor);
+        matches.addAll(page.nodes);
+        cursor = page.cursor;
+      } while (cursor != null);
+      return matches;
     } else if (parentId != null) {
       params['parent_id'] = parentId;
     }

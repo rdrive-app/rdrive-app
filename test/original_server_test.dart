@@ -240,6 +240,29 @@ void main() {
       loseResponse = false;
       expect((await mobile.fetchNode(source.id)).parentId, target.id);
       expect(writes, ['DELETE', 'POST', 'POST']);
+      final photo = await uploadPartFile('coke.jpg', 'image/jpeg', bytes);
+      final note = await uploadPartFile(
+        'Cloudreve 视觉拆解.md',
+        'text/markdown',
+        utf8.encode('cloud'),
+      );
+      await api.transferNodes(
+        ids: [photo, note],
+        parentId: target.id,
+        copy: false,
+      );
+      await api.createFolder(parentId: target.id, name: 'coke albums');
+      final cloud = await mobile.nodePage(
+        query: ' cloud ',
+        parentId: source.id,
+      );
+      expect(cloud.nodes.single.name, 'Cloudreve 视觉拆解.md');
+      expect(cloud.nodes.single.parentId, target.id);
+      final coke = await mobile.nodePage(query: 'COKE');
+      expect(
+        coke.nodes.map((node) => node.name),
+        unorderedEquals(['coke.jpg', 'coke albums']),
+      );
       mobile.setToken('expired');
       await expectLater(
         mobile.nodePage(favorites: true),

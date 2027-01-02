@@ -48,12 +48,17 @@ class FileRepository {
     final token = api.token;
     final baseUrl = api.baseUrl;
     try {
-      if (paged && cacheable) {
-        final page = await api.nodePage(parentId: parentId, cursor: cursor);
+      if (paged) {
+        final page = await api.nodePage(
+          parentId: cacheable ? parentId : null,
+          query: trimmed,
+          cursor: cursor,
+        );
         final nodes = {
           for (final node in [...previous, ...page.nodes]) node.id: node,
         }.values.toList();
-        if (page.cursor == null &&
+        if (cacheable &&
+            page.cursor == null &&
             api.token == token &&
             api.baseUrl == baseUrl) {
           unawaited(db.upsertCachedNodes(key, nodes));

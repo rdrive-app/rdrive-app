@@ -477,7 +477,7 @@ class _FilesScreenState extends State<FilesScreen> {
     bool more = false,
     bool sync = true,
   }) async {
-    if (more && (_cursor == null || _loading || _searching)) return;
+    if (more && (_cursor == null || _loading)) return;
     if (!more) _cursor = null;
     if (_searching && _query.trim().isEmpty) return;
     final seq = ++_requestSeq;
@@ -490,7 +490,8 @@ class _FilesScreenState extends State<FilesScreen> {
     try {
       final drive = _drive;
       if (sync && !more) drive?.refreshIfStale();
-      final local = drive != null && drive.useLocal;
+      final local =
+          drive != null && drive.useLocal && (!_searching || drive.offline);
       final filesFuture = local
           ? drive
                 .directory(
@@ -1551,7 +1552,7 @@ class _FilesScreenState extends State<FilesScreen> {
                 }, childCount: _entries.length),
               ),
             ),
-          if (_cursor != null && !_searching)
+          if (_cursor != null)
             SliverToBoxAdapter(
               child: Center(
                 child: TextButton(
