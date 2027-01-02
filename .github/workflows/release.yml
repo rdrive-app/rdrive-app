@@ -104,6 +104,11 @@ jobs:
     needs: android-arm64
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/release-notes
+
       - name: Download APK
         uses: actions/download-artifact@v4
         with:
@@ -122,11 +127,19 @@ jobs:
             exit 1
           fi
           tag="${GITHUB_REF_NAME}"
+          notes=".github/release-notes/$tag.md"
+          args=(--generate-notes)
+          if [[ -f "$notes" ]]; then
+            args=(--notes-file "$notes")
+          fi
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${assets[@]}" --clobber
+            if [[ -f "$notes" ]]; then
+              gh release edit "$tag" --notes-file "$notes"
+            fi
           else
             gh release create "$tag" "${assets[@]}" \
               --verify-tag \
               --title "RDrive App $tag" \
-              --generate-notes
+              "${args[@]}"
           fi
