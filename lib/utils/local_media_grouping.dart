@@ -1,15 +1,19 @@
 import 'package:path/path.dart' as p;
 import 'package:photo_manager/photo_manager.dart';
 
+import 'motion_photo.dart';
+
 class LocalMediaItem {
-  const LocalMediaItem({required this.primary, this.motion});
+  const LocalMediaItem({required this.primary, this.motion, this.embedded});
 
   final AssetEntity primary;
   final AssetEntity? motion;
+  final MotionClip? embedded;
 
   bool get isVideo => primary.type == AssetType.video;
 
-  bool get isLivePhoto => motion != null || primary.isLivePhoto;
+  bool get isLivePhoto =>
+      embedded != null || motion != null || primary.isLivePhoto;
 
   Iterable<AssetEntity> get components sync* {
     yield primary;
@@ -18,7 +22,10 @@ class LocalMediaItem {
   }
 }
 
-List<LocalMediaItem> groupLocalLivePhotos(List<AssetEntity> assets) {
+List<LocalMediaItem> groupLocalLivePhotos(
+  List<AssetEntity> assets, {
+  MotionClip? Function(AssetEntity)? embeddedFor,
+}) {
   final images = <String, AssetEntity>{};
   final motions = <String, AssetEntity>{};
 
@@ -69,7 +76,9 @@ List<LocalMediaItem> groupLocalLivePhotos(List<AssetEntity> assets) {
     if (_motionExtensions.contains(ext) && pairedMotions.contains(asset.id)) {
       continue;
     }
-    result.add(LocalMediaItem(primary: asset));
+    result.add(
+      LocalMediaItem(primary: asset, embedded: embeddedFor?.call(asset)),
+    );
   }
   return result;
 }

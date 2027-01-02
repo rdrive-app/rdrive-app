@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:rdrive_app/widgets/rdrive_material.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
 import '../data/api_client.dart';
@@ -495,13 +496,17 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
   final TransformationController _transform = TransformationController();
   File? _imageFile;
   VideoPlayerController? _motion;
+  Directory? _motionCache;
+  bool _embedded = false;
+  bool _motionFailed = false;
   bool _videoReady = false;
   bool _playing = false;
   bool _holding = false;
+  bool _playWhenReady = false;
   bool _loading = true;
   int _token = 0;
 
-  bool get _live => widget.item.isLivePhoto && _motion != null;
+  bool get _live => widget.item.isLivePhoto || _embedded;
 
   @override
   void initState() {
@@ -512,8 +517,12 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
   @override
   void didUpdateWidget(covariant _LocalPhotoView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.active && _playing) {
-      unawaited(_stopMotion());
+    if (!widget.active) {
+      _holding = false;
+      _playWhenReady = false;
+      if (_playing) unawaited(_stopMotion());
+    } else if (!oldWidget.active && !_loading && _motion == null) {
+      unawaited(_load());
     }
   }
 
@@ -539,23 +548,50 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
         motionFile = null;
       }
     }
-    if (motionFile == null || !widget.item.isLivePhoto) return;
+    if (!widget.active || !mounted || token != _token) return;
     VideoPlayerController? created;
+    Directory? cache;
     try {
+      final image = files?.image;
+      var clip = widget.item.embedded;
+      if (image != null && motionFile == null && !widget.item.isLivePhoto) {
+        clip = await widget.photos.findMotion(
+          widget.item.primary,
+          original: image,
+        );
+        if (clip == null || !mounted || token != _token || !widget.active) {
+          return;
+        }
+        setState(() => _embedded = true);
+      }
+      if (image != null && clip != null) {
+        motionFile = await clip.extract(image, await getTemporaryDirectory());
+        cache = motionFile.parent;
+      }
+      if (!_live) return;
+      if (motionFile == null) throw const FormatException('Missing motion');
+      if (!mounted || token != _token || !widget.active) return;
       created = VideoPlayerController.file(motionFile);
       await created.initialize();
       await created.setLooping(false);
       await created.setVolume(0);
-      if (!mounted || token != _token) {
-        await created.dispose();
-        return;
-      }
+      if (!mounted || token != _token || !widget.active) return;
       created.addListener(_onMotionChanged);
       setState(() {
         _motion = created;
+        _motionCache = cache;
+        _motionFailed = false;
         _videoReady = true;
       });
+      created = null;
+      cache = null;
+      if (_playWhenReady) {
+        _playWhenReady = false;
+        unawaited(_startMotion(fromHold: _holding));
+      }
     } catch (_) {
+      if (mounted && token == _token) setState(() => _motionFailed = true);
+    } finally {
       if (created != null) {
         try {
           await created.dispose();
@@ -563,6 +599,15 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
           // keep static photo usable
         }
       }
+      if (cache != null) await _clearClip(cache);
+    }
+  }
+
+  Future<void> _clearClip(Directory folder) async {
+    try {
+      await folder.delete(recursive: true);
+    } on FileSystemException {
+      // The OS may already have evicted this cache entry.
     }
   }
 
@@ -579,15 +624,32 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
 
   Future<void> _startMotion({bool fromHold = false}) async {
     final motion = _motion;
-    if (motion == null) return;
+    if (motion == null) {
+      if (_motionFailed && mounted) {
+        showRDriveToast(context, '实况视频无法播放，已保留静态照片', error: true);
+      } else if (widget.active) {
+        _playWhenReady = true;
+      }
+      return;
+    }
     if (fromHold && !_holding) return;
-    await motion.seekTo(Duration.zero);
-    if (!mounted || (fromHold && !_holding)) return;
-    setState(() => _playing = true);
-    await motion.play();
+    try {
+      await motion.seekTo(Duration.zero);
+      if (!mounted || !widget.active || (fromHold && !_holding)) return;
+      setState(() => _playing = true);
+      await motion.play();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _playing = false;
+          _motionFailed = true;
+        });
+      }
+    }
   }
 
   Future<void> _stopMotion() async {
+    _playWhenReady = false;
     if (mounted && _playing) setState(() => _playing = false);
     final motion = _motion;
     if (motion == null) return;
@@ -615,7 +677,12 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
     _motion = null;
     if (motion != null) {
       motion.removeListener(_onMotionChanged);
-      unawaited(motion.dispose());
+      final cache = _motionCache;
+      unawaited(
+        motion.dispose().whenComplete(() async {
+          if (cache != null) await _clearClip(cache);
+        }),
+      );
     }
     _transform.dispose();
     super.dispose();
@@ -699,13 +766,17 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
               ),
             ),
           ),
-          if (widget.item.isLivePhoto || _playing)
+          if (_live)
             Positioned(
               left: 12,
               top: 12,
-              child: RDriveLiveBadge(overlay: true, active: _playing),
+              child: GestureDetector(
+                onTap: () =>
+                    unawaited(_playing ? _stopMotion() : _startMotion()),
+                child: RDriveLiveBadge(overlay: true, active: _playing),
+              ),
             ),
-          if (widget.item.isLivePhoto && _videoReady && !_playing)
+          if (_live && (_videoReady || _motionFailed) && !_playing)
             Positioned(
               left: 12,
               bottom: 12,
@@ -716,7 +787,7 @@ class _LocalPhotoViewState extends State<_LocalPhotoView> {
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  '长按播放实况',
+                  _motionFailed ? '实况视频无法播放，已保留静态照片' : '长按播放实况',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w500,

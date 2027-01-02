@@ -11,6 +11,7 @@ import 'api_client.dart';
 import 'local_database.dart';
 import 'models.dart';
 import '../utils/date_range_search.dart';
+import '../utils/motion_photo.dart';
 import '../utils/source_identity.dart';
 
 class FileListResult {
@@ -417,6 +418,41 @@ class OfflineRepository {
 
 class PhotoRepository {
   PhotoRepository({required this.db});
+
+  final _motionIndex = <String, MotionClip?>{};
+
+  String _motionKey(AssetEntity asset) =>
+      '${asset.id}:${asset.modifiedDateSecond}:${asset.createDateSecond}:${asset.title}';
+
+  MotionClip? embeddedClip(AssetEntity asset) =>
+      _motionIndex[_motionKey(asset)];
+
+  bool needsMotionCheck(AssetEntity asset) =>
+      Platform.isAndroid &&
+      asset.type == AssetType.image &&
+      (asset.mimeType == 'image/jpeg' ||
+          const {
+            '.jpg',
+            '.jpeg',
+          }.contains(p.extension(asset.title ?? '').toLowerCase())) &&
+      !_motionIndex.containsKey(_motionKey(asset));
+
+  Future<MotionClip?> findMotion(AssetEntity asset, {File? original}) async {
+    if (!needsMotionCheck(asset)) return embeddedClip(asset);
+    try {
+      final file = original ?? await originFile(asset);
+      if (file == null) return null;
+      final clip = await MotionClip.inspect(file);
+      if (_motionIndex.length >= 12000) {
+        _motionIndex.remove(_motionIndex.keys.first);
+      }
+      _motionIndex[_motionKey(asset)] = clip;
+      return clip;
+    } catch (_) {
+      // An inaccessible file is not a negative match. Retry on the next scan.
+      return null;
+    }
+  }
 
   static const _permissionOption = PermissionRequestOption(
     androidPermission: AndroidPermission(

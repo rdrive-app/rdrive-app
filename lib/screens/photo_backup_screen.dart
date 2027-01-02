@@ -115,7 +115,63 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
 
   AppController get _controller => widget.controller;
 
-  List<LocalMediaItem> get _localItems => groupLocalLivePhotos(_assets);
+  List<LocalMediaItem> get _localItems => groupLocalLivePhotos(
+    _assets,
+    embeddedFor: _controller.photos.embeddedClip,
+  );
+
+  bool _scanningMotion = false;
+  bool get _liveSearching =>
+      _filter == _MediaFilter.live &&
+      _scope != _GalleryScope.cloud &&
+      (_scanningMotion || _loadingMore || _hasMore);
+
+  Future<void> _scanMotion(List<AssetEntity> page, int generation) async {
+    final photos = _controller.photos;
+    final candidates = page.where(photos.needsMotionCheck).toList();
+    _scanningMotion = candidates.isNotEmpty;
+    for (var start = 0; start < candidates.length; start += 4) {
+      if (!mounted || generation != _localLoadGeneration) return;
+      await Future.wait(
+        candidates.skip(start).take(4).map((a) => photos.findMotion(a)),
+      );
+    }
+    if (!mounted || generation != _localLoadGeneration) return;
+    if (candidates.isNotEmpty) {
+      setState(() {
+        _scanningMotion = false;
+        _timeline.replaceLocal(
+          _localItems,
+          verifiedBindings: _verifiedBindings,
+        );
+      });
+    }
+    _fillLivePage();
+  }
+
+  void _fillLivePage() {
+    if (_filter != _MediaFilter.live ||
+        _scope == _GalleryScope.cloud ||
+        _scanningMotion ||
+        !_hasMore ||
+        _loadingMore ||
+        _loadingAssets) {
+      return;
+    }
+    // An empty filtered page cannot trigger the usual scroll listener.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _filter != _MediaFilter.live ||
+          _scope == _GalleryScope.cloud ||
+          _scanningMotion) {
+        return;
+      }
+      if (!_scrollController.hasClients ||
+          _scrollController.position.extentAfter < 400) {
+        unawaited(_loadMore());
+      }
+    });
+  }
 
   bool _isBackedUp(LocalMediaItem item) {
     return item.components.every((asset) => _backedUp.contains(asset.id));
@@ -412,6 +468,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     }
     final generation = ++_localLoadGeneration;
     setState(() {
+      _scanningMotion = false;
       _loadingMore = false;
       _loadingAssets = true;
       _selected.clear();
@@ -453,11 +510,12 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
         _page = 1;
         _hasMore = list.length >= _pageSize && list.length < total;
         _timeline.replaceLocal(
-          groupLocalLivePhotos(list),
+          _localItems,
           verifiedBindings: _verifiedBindings,
         );
         _loadingAssets = false;
       });
+      unawaited(_scanMotion(list, generation));
     } catch (error) {
       if (!mounted || generation != _localLoadGeneration) return;
       setState(() {
@@ -506,7 +564,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                 list.length >= _pageSize && _assets.length < _totalAssets;
           }
           _timeline.replaceLocal(
-            groupLocalLivePhotos(_assets),
+            _localItems,
             verifiedBindings: _verifiedBindings,
           );
         } else {
@@ -514,6 +572,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
         }
         _loadingMore = false;
       });
+      unawaited(_scanMotion(list, generation));
       _restoreAnchor(anchor);
     } catch (_) {
       if (mounted && generation == _localLoadGeneration) {
@@ -649,7 +708,10 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     final anchor = _captureAnchor();
     final list = _scope == _GalleryScope.all
         ? _filteredTimelineItems()
-              .where((entry) => entry.cloud == null)
+              .where(
+                (entry) =>
+                    entry.cloud == null || entry.local?.isLivePhoto == true,
+              )
               .map((entry) => entry.local)
               .whereType<LocalMediaItem>()
               .toList()
@@ -1150,6 +1212,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                                       if (_filter == filter) return;
                                       setState(() => _filter = filter);
                                       _scrollToTimelineTop();
+                                      _fillLivePage();
                                     },
                                   ),
                                 ),
@@ -1334,6 +1397,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
   Future<void> _loadLocalWindow(DateTime from, DateTime to) async {
     final generation = ++_localLoadGeneration;
     setState(() {
+      _scanningMotion = false;
       _loadingMore = false;
       _hasMore = false;
       _loadingAssets = true;
@@ -1373,11 +1437,12 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
           ..clear()
           ..addAll(backedUp);
         _timeline.replaceLocal(
-          groupLocalLivePhotos(list),
+          _localItems,
           verifiedBindings: _verifiedBindings,
         );
         _loadingAssets = false;
       });
+      unawaited(_scanMotion(list, generation));
     } catch (error) {
       if (!mounted || generation != _localLoadGeneration) return;
       setState(() {
@@ -1568,7 +1633,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                 ),
               ),
             ),
-          if (_loadingAssets && items.isEmpty)
+          if ((_loadingAssets || _liveSearching) && items.isEmpty)
             const SliverFillRemaining(
               hasScrollBody: false,
               child: Center(child: RDriveSpinner(size: 24)),
@@ -1627,7 +1692,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
         _cloudLoading ||
         _cloudLoadingMore ||
         _loadingMore;
-    if (items.isEmpty && busy) {
+    if (items.isEmpty && (busy || _liveSearching)) {
       return const Center(child: RDriveSpinner(size: 24));
     }
     if (items.isEmpty &&
@@ -2306,7 +2371,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
         colors,
         selectionId: item.id,
         merged: cloud != null,
-        onOpen: cloud == null
+        onOpen: cloud == null || local.isLivePhoto
             ? null
             : () => _openCloudViewer(cloud, local: local),
         onSelect: () => _toggleTimelineSelection(item.id),

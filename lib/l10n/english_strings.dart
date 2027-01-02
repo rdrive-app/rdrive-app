@@ -825,6 +825,7 @@ const Map<String, String> _translatedStrings = {
   "链接已复制": "Link copied",
   "镜头": "Lens",
   "长按播放实况": "Hold to play Live Photo",
+  "实况视频无法播放，已保留静态照片": "Motion unavailable. The still photo is available.",
   "长期有效": "Never expires",
   "闪光灯": "Flash",
   "隐藏密码": "Hide password",
