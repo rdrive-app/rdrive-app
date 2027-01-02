@@ -20,6 +20,7 @@ import '../utils/media_timeline.dart';
 import '../services/system_share_service.dart';
 import '../utils/local_originals.dart';
 import '../widgets/album_picker.dart';
+import '../widgets/gallery_reveal.dart';
 import '../widgets/rdrive_share_sheet.dart';
 import '../widgets/media_trash_sheet.dart';
 import '../widgets/rdrive_live_badge.dart';
@@ -73,6 +74,15 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
   bool _initializing = true;
   bool _started = false;
   bool _loadingAssets = false;
+  int _refreshRevision = 0;
+  bool _revealOnLoad = false;
+
+  void _revealLoadedGallery() {
+    if (!_revealOnLoad) return;
+    _revealOnLoad = false;
+    _refreshRevision++;
+  }
+
   bool _loadingMore = false;
   bool _hasMore = false;
   bool _selecting = false;
@@ -226,8 +236,6 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
       _cloudLoading = true;
       _cloudError = null;
       if (force) {
-        _cloudAssets = [];
-        _timeline.replaceCloud(const []);
         _cloudCursor = null;
         _cloudHasMore = false;
         _cloudLoadingMore = false;
@@ -256,6 +264,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
       if (!mounted || generation != _cloudLoadGeneration) return;
       setState(() {
         if (force) {
+          _revealLoadedGallery();
           _cloudAssets = media;
           _timeline.replaceCloud(media);
         } else {
@@ -405,15 +414,11 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     setState(() {
       _loadingMore = false;
       _loadingAssets = true;
-      _assets = [];
-      _thumbFutures.clear();
       _selected.clear();
       _page = 0;
       _hasMore = false;
-      _totalAssets = 0;
       _localWindowEnd = null;
       _localWindowNext = null;
-      _timeline.replaceLocal(const [], verifiedBindings: _verifiedBindings);
       _error = null;
     });
     try {
@@ -422,6 +427,9 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
       if (path == null) {
         setState(() {
           _path = null;
+          _assets = [];
+          _totalAssets = 0;
+          _timeline.replaceLocal(const [], verifiedBindings: _verifiedBindings);
           _loadingAssets = false;
         });
         return;
@@ -432,6 +440,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
       final missing = await _controller.photos.cloudMissingIds();
       if (!mounted || generation != _localLoadGeneration) return;
       setState(() {
+        _revealLoadedGallery();
         _path = path;
         _totalAssets = total;
         _assets = list;
@@ -1103,16 +1112,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                             _initializing ||
                             _cloudLoading
                         ? null
-                        : () async {
-                            await _loadBackedUp();
-                            if (_scope != _GalleryScope.cloud &&
-                                (_permission?.hasAccess ?? false)) {
-                              await _reloadAssets();
-                            }
-                            if (_scope != _GalleryScope.local) {
-                              await _loadCloud(force: true);
-                            }
-                          },
+                        : _refreshGallery,
                   ),
                   RDriveIconButton(
                     icon: PhosphorIconsRegular.gearSix,
@@ -1146,8 +1146,11 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                                   child: RDriveFilterChip(
                                     label: _filterLabel(filter),
                                     selected: _filter == filter,
-                                    onTap: () =>
-                                        setState(() => _filter = filter),
+                                    onTap: () {
+                                      if (_filter == filter) return;
+                                      setState(() => _filter = filter);
+                                      _scrollToTimelineTop();
+                                    },
                                   ),
                                 ),
                               )
@@ -1192,7 +1195,11 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                         onPointerUp: (event) => _finishGesture(event.pointer),
                         onPointerCancel: (event) =>
                             _finishGesture(event.pointer),
-                        child: _buildContent(colors),
+                        child: GalleryReveal(
+                          revision: (_scope, _filter),
+                          refreshRevision: _refreshRevision,
+                          child: _buildContent(colors),
+                        ),
                       ),
                     ),
                     if (!_selecting &&
@@ -1261,6 +1268,8 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
 
   void _changeScope(_GalleryScope next) {
     if (next == _scope) return;
+    _revealOnLoad = false;
+    final resetWindow = _cloudRangeFrom != null;
     setState(() {
       _scope = next;
       _filter = _MediaFilter.all;
@@ -1277,10 +1286,13 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
         _GalleryScope.cloud => GalleryScopePreference.cloud,
       }),
     );
-    if (next != _GalleryScope.local && (_permission?.hasAccess ?? true)) {
-      unawaited(_loadCloud(force: true));
+    _scrollToTimelineTop();
+    if ((next != _GalleryScope.local || resetWindow) &&
+        (_permission?.hasAccess ?? true)) {
+      unawaited(_loadCloud(force: resetWindow, preserveAnchor: false));
     }
-    if (next != _GalleryScope.cloud && (_permission?.hasAccess ?? false)) {
+    if ((resetWindow || (_path == null && !_loadingAssets)) &&
+        (_permission?.hasAccess ?? false)) {
       unawaited(_reloadAssets());
     }
   }
@@ -1512,10 +1524,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     final items = _filteredLocalItems();
 
     return RefreshIndicator(
-      onRefresh: () async {
-        await _loadBackedUp();
-        await _reloadAssets();
-      },
+      onRefresh: _refreshGallery,
       color: colors.primary,
       backgroundColor: colors.card,
       child: CustomScrollView(
@@ -1628,7 +1637,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
       return _buildPermissionGate(colors, permission);
     }
     return RefreshIndicator(
-      onRefresh: _refreshCombined,
+      onRefresh: _refreshGallery,
       color: colors.primary,
       backgroundColor: colors.card,
       child: CustomScrollView(
@@ -1676,7 +1685,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
                   label: '重新加载',
                   icon: PhosphorIconsRegular.arrowClockwise,
                   compact: true,
-                  onPressed: _refreshCombined,
+                  onPressed: _refreshGallery,
                 ),
               ),
             )
@@ -1701,12 +1710,21 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     );
   }
 
-  Future<void> _refreshCombined() async {
-    await _loadBackedUp();
-    if (_permission?.hasAccess ?? false) {
-      await _reloadAssets();
+  Future<void> _refreshGallery() async {
+    final scope = _scope;
+    _revealOnLoad = true;
+    await Future.wait([
+      if (scope != _GalleryScope.cloud &&
+          (_permission?.hasAccess ?? false)) ...[
+        _loadBackedUp(),
+        _reloadAssets(),
+      ],
+      if (scope != _GalleryScope.local) _loadCloud(force: true),
+    ]);
+    if (mounted && scope == _scope) {
+      _revealOnLoad = false;
+      _scrollToTimelineTop();
     }
-    await _loadCloud(force: true);
   }
 
   Widget _monthBanner(String month, RDriveColors colors) {
@@ -1817,7 +1835,7 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
     }
     final assets = _filteredCloudAssets();
     return RefreshIndicator(
-      onRefresh: () => _loadCloud(force: true),
+      onRefresh: _refreshGallery,
       color: colors.primary,
       backgroundColor: colors.card,
       child: CustomScrollView(
@@ -2153,6 +2171,12 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
   }
 
   _MediaAnchor? _captureAnchor({bool center = false}) {
+    // The first tile starts below the date header, not at the scroll origin.
+    if (!center &&
+        _scrollController.hasClients &&
+        _scrollController.position.pixels <= 0) {
+      return null;
+    }
     final viewportContext = _timelineViewportKey.currentContext;
     final viewport = viewportContext?.findRenderObject();
     if (viewport is! RenderBox || !viewport.attached) return null;
@@ -2233,6 +2257,11 @@ class _PhotoBackupScreenState extends State<PhotoBackupScreen> {
 
   void _restoreAnchorNow(String? id, {bool center = false}) {
     if (id == null) return;
+    if (!center &&
+        _scrollController.hasClients &&
+        _scrollController.position.pixels <= 0) {
+      return;
+    }
     final context = _tileKeys[id]?.currentContext;
     if (context == null) return;
     Scrollable.ensureVisible(
